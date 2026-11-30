@@ -11,6 +11,7 @@
     "url": "https://github.com/savitz25/Insurance-trust-hub/issues"
   },
   "scripts": {
+    "test:sentry-privacy": "tsx --test lib/sentry/privacy.test.ts",
     "pretest": "npm run assert:ct-ins-001 && npm run assert:mi-ins-001",
     "dev": "next dev --turbopack",
     "build": "next build --turbopack",
