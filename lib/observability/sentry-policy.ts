@@ -2,7 +2,10 @@
  * Server/edge Sentry policy for Insurance Trust Hub.
  * No DSN means the SDK is not initialized and statement-timeout capture does not emit.
  * Events carry only the tags below — never the Postgres message, query text, or request.
+ * Kept strings also pass through the shared TrustHub scrubber (phone, address, JWT, email).
  */
+
+import { redactSecretText } from '../sentry/privacy';
 
 export const PROVIDERS_STATEMENT_ROUTE = '/rest/v1/providers';
 
@@ -253,7 +256,7 @@ const REDACTIONS: Array<[RegExp, string]> = [
 export function redactSentryText(text: string): string {
   let out = text;
   for (const [pattern, replacement] of REDACTIONS) out = out.replace(pattern, replacement);
-  return out;
+  return redactSecretText(out);
 }
 
 function redactDeep(value: unknown, depth = 0): unknown {
