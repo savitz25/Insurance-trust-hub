@@ -23,12 +23,14 @@ import {
 import type { GuestSavedProvider } from '@/lib/my-insurance/types';
 import {
   activeAccountPartition,
+  isOpaqueAccountId,
   readGuestItem,
   readPartitionedItem,
   removePartitionedItem,
   writePartitionedItem,
 } from '@/lib/my-insurance/device-partition';
-import { ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
+import { normalizePlanOwner, ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
+import { guestRowEligibleForAccountUpload } from '@/lib/my-insurance/local-merge';
 import {
   gateShortlistAdd,
   getShortlisted,
@@ -172,6 +174,7 @@ function syncLegacyShortlist(state: MyInsuranceState): void {
       providerSlug: p.providerSlug,
       providerName: p.providerName,
       savedAt: p.savedAt,
+      owner: p.owner ?? state.owner,
     }));
   writePartitionedItem(
     GUEST_SAVED_PROVIDERS_KEY,
@@ -220,8 +223,14 @@ export function loadState(): MyInsuranceState {
 /** Spec name: saveState — fails soft on quota/private mode (no throw). */
 export function saveState(state: MyInsuranceState): { ok: true } | { ok: false; error: string } {
   if (!isBrowser()) return { ok: false, error: 'Not available on server' };
-  const owner = ownerForNewPlan() ?? state.owner;
-  if (staleAccountWrite(owner)) return { ok: false, error: 'Account research is not writable on this tab.' };
+  const incoming = normalizePlanOwner(state.owner);
+  if (staleAccountWrite(incoming)) {
+    return { ok: false, error: 'Account research is not writable on this tab.' };
+  }
+  const owner = isOpaqueAccountId(incoming) ? incoming : (ownerForNewPlan() ?? incoming);
+  if (staleAccountWrite(owner)) {
+    return { ok: false, error: 'Account research is not writable on this tab.' };
+  }
   const next: MyInsuranceState = {
     version: 2,
     activePlanId: state.activePlanId,
@@ -951,6 +960,22 @@ export function getToolSnapshots(planId?: string): ToolSnapshot[] {
     ? loadState().plans.find((p) => p.id === planId)
     : getActivePlan();
   return plan?.toolSnapshots ?? [];
+}
+
+/** Guest-labelled calculator snapshots on the shared device key. Unlabelled stay put. */
+export function guestCalculatorSnapshotsForMerge(): ToolSnapshot[] {
+  const accountId = activeAccountPartition();
+  if (!accountId || !isBrowser()) return [];
+  try {
+    const raw = readGuestItem(MY_INSURANCE_STORE_KEY) || readGuestItem(MY_INSURANCE_STORE_KEY_LEGACY);
+    if (!raw) return [];
+    const parsed = normalizeState(JSON.parse(raw));
+    if (!parsed) return [];
+    if (!guestRowEligibleForAccountUpload({ owner: parsed.owner }, accountId)) return [];
+    return parsed.plans.flatMap((plan) => plan.toolSnapshots ?? []);
+  } catch {
+    return [];
+  }
 }
 
 export function clearAllGuestPlans(): void {

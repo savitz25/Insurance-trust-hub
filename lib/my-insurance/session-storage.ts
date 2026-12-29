@@ -42,6 +42,7 @@ export function saveGuestResearchSession(input: ResearchSessionInput): ResearchS
     created_at: now,
     updated_at: now,
     user_id: owner && owner !== 'guest' ? owner : undefined,
+    owner,
   };
   writeAll([row, ...readAll().filter((r) => r.resumeHref !== input.resumeHref)]);
   return row;
@@ -76,7 +77,7 @@ export function guestSessionsForMerge(): ResearchSessionInput[] {
     rows = filterGuestRowsForAccountUpload(
       Array.from(byId.values()).map((row) => ({
         ...row,
-        owner: row.user_id || 'guest',
+        owner: row.owner ?? row.user_id,
       })),
       accountId,
     );

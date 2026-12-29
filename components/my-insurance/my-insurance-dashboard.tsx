@@ -39,10 +39,7 @@ import {
   loadLocalAccountDrugBasket,
 } from '@/lib/my-insurance/drug-basket-local';
 import { dashboardDataChoice } from '@/lib/my-insurance/dashboard-viewer';
-import {
-  CLASS_G_STORAGE_KEYS,
-  clearAccountPartition,
-} from '@/lib/my-insurance/device-partition';
+import { clearAccountPartition } from '@/lib/my-insurance/device-partition';
 import { handleInsuranceAuthIdentity } from '@/lib/my-insurance/account-tab';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
@@ -62,7 +59,7 @@ type Props = {
  * Signed-in adds identity + optional cloud extras (never replaces local with empty).
  */
 export function MyInsuranceDashboard({ initial }: Props) {
-  const { user, loading, openAuth, syncAuthContinuity } = useMyInsurance();
+  const { user, loading, openAuth, syncAuthContinuity, signOutLocal } = useMyInsurance();
   const router = useRouter();
   const [data, setData] = useState(initial);
   const [exporting, setExporting] = useState(false);
@@ -95,7 +92,11 @@ export function MyInsuranceDashboard({ initial }: Props) {
   // Once per signed-in user on this mount: merge so SSR empty cloud cannot hide local.
   const syncedUserId = useRef<string | null>(null);
   useEffect(() => {
-    if (loading || !user) return;
+    if (loading) return;
+    if (!user) {
+      syncedUserId.current = null;
+      return;
+    }
     if (syncedUserId.current === user.id) return;
     syncedUserId.current = user.id;
     void syncAuthContinuity({ announce: false }).then(() => router.refresh());
@@ -126,7 +127,7 @@ export function MyInsuranceDashboard({ initial }: Props) {
     try {
       await deleteAccountAction();
       try {
-        if (accountId) clearAccountPartition(localStorage, accountId, CLASS_G_STORAGE_KEYS);
+        if (accountId) clearAccountPartition(localStorage, accountId);
       } catch {
         // A non-uuid id is not a device partition. The account delete already finished.
       }
@@ -211,9 +212,9 @@ export function MyInsuranceDashboard({ initial }: Props) {
               size="sm"
               className="gap-2"
               onClick={async () => {
-                handleInsuranceAuthIdentity(null);
+                await signOutLocal();
                 await signOutAction();
-                toast.message('Signed out — your research stays on this device');
+                toast.message('Signed out — guest research stays on this device');
                 router.refresh();
               }}
             >

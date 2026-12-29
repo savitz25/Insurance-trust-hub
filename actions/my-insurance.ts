@@ -24,6 +24,7 @@ import type {
   SavedProviderRow,
 } from '@/lib/my-insurance/types';
 import { CALCULATOR_LABELS } from '@/lib/my-insurance/types';
+import { cloudWriteDecision } from '@/lib/my-insurance/account-upload';
 import {
   COMPARE_PATH,
   DRUG_BASKET_PATH,
@@ -123,10 +124,13 @@ export async function removeProviderAction(
 }
 
 export async function mergeGuestProvidersAction(
-  guests: GuestSavedProvider[]
+  guests: GuestSavedProvider[],
+  expectedAccountId?: string | null,
 ): Promise<{ ok: true; merged: number } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const decision = cloudWriteDecision(user.id, expectedAccountId ?? null);
+    if (!decision.ok) return decision;
     if (!guests.length) return { ok: true, merged: 0 };
     const supabase = await insuranceDb();
     await ensureUserProfile(await createClient(), user);
@@ -609,10 +613,13 @@ export type GuestCalculatorSnapshotInput = {
 
 /** Import guest device research into cloud. Skips titles already saved. No email. */
 export async function mergeGuestCalculatorSnapshotsAction(
-  snaps: GuestCalculatorSnapshotInput[]
+  snaps: GuestCalculatorSnapshotInput[],
+  expectedAccountId?: string | null,
 ): Promise<{ ok: true; merged: number } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const decision = cloudWriteDecision(user.id, expectedAccountId ?? null);
+    if (!decision.ok) return decision;
     if (!snaps.length) return { ok: true, merged: 0 };
     const { mapToolIdToCalculatorId } = await import('@/lib/my-insurance/types');
     let merged = 0;
@@ -732,15 +739,27 @@ export async function deleteResearchSessionAction(
 }
 
 export async function mergeGuestResearchSessionsAction(
-  guests: ResearchSessionInput[]
+  guests: ResearchSessionInput[],
+  expectedAccountId?: string | null,
 ): Promise<{ ok: true; merged: number } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const decision = cloudWriteDecision(user.id, expectedAccountId ?? null);
+    if (!decision.ok) return decision;
     if (!guests.length) return { ok: true, merged: 0 };
+    const dash = await getMyInsuranceDashboardData();
+    const existing = new Set(
+      (dash?.researchSessions ?? []).map((row) => (row.resumeHref || '').trim()),
+    );
     let merged = 0;
     for (const g of guests.slice(0, 20)) {
+      const resume = (g.resumeHref || '').trim();
+      if (resume && existing.has(resume)) continue;
       const res = await saveResearchSessionAction(g, { sendEmail: false });
-      if (res.ok) merged += 1;
+      if (res.ok) {
+        if (resume) existing.add(resume);
+        merged += 1;
+      }
     }
     return { ok: true, merged };
   } catch {

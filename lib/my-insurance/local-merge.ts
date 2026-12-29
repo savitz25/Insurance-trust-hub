@@ -13,8 +13,9 @@ export type OwnedDeviceRow = {
 
 /**
  * Signing in as account B must never upload rows that belong to account A.
- * Guest rows (no owner) may be offered for import. Account-evidence rows
- * without an owner stay hidden and are never uploaded.
+ * Unlabelled older device rows stay on the device and are never uploaded.
+ * New signed-out saves are labelled `guest`. Only `guest` and same-account
+ * rows may go to cloud.
  */
 export function guestRowEligibleForAccountUpload(
   row: OwnedDeviceRow | null | undefined,
@@ -22,12 +23,8 @@ export function guestRowEligibleForAccountUpload(
 ): boolean {
   if (!row || !isOpaqueAccountId(accountId)) return false;
   const owner = normalizePlanOwner(row.owner ?? row.userId ?? row.user_id);
-  if (owner && owner !== 'guest' && owner !== accountId) return false;
   if (owner === accountId) return true;
-  const cloudId = row.cloudId ?? row.cloud_id ?? row.basketId;
-  if (typeof cloudId === 'string' && isOpaqueAccountId(cloudId) && owner == null) return false;
-  if (row.accountOnly === true && owner == null) return false;
-  return owner == null || owner === 'guest';
+  return owner === 'guest';
 }
 
 export function filterGuestRowsForAccountUpload<T extends OwnedDeviceRow>(

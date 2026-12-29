@@ -17,6 +17,7 @@ test('signing in as B never uploads rows that belong to A', () => {
     { providerSlug: 'a', owner: ACCOUNT_A },
     { providerSlug: 'guest', owner: 'guest' },
     { providerSlug: 'orphan', cloudId: ACCOUNT_A },
+    { providerSlug: 'legacy-unlabelled' },
     { providerSlug: 'b', owner: ACCOUNT_B },
   ];
   const eligible = filterGuestRowsForAccountUpload(rows, ACCOUNT_B);

@@ -4,6 +4,8 @@
  * durable device id plus a generated attempt name.
  */
 
+import { activeAccountPartition, storageKeyFor } from '@/lib/my-insurance/device-partition';
+
 export const LEGACY_PROVIDER_IMPORT_NAME = 'Imported from this device';
 
 const ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -20,6 +22,11 @@ export function isImportAttemptId(value: string): boolean {
 }
 
 export const IMPORT_ATTEMPT_STORAGE_KEY = 'ith-guest-import-attempts-v1';
+
+export function activeImportAttemptStorageKey(): string {
+  const account = activeAccountPartition();
+  return account ? storageKeyFor(IMPORT_ATTEMPT_STORAGE_KEY, account) : IMPORT_ATTEMPT_STORAGE_KEY;
+}
 
 export type AttemptStorage = {
   getItem(key: string): string | null;
@@ -48,19 +55,34 @@ export function durableImportAttemptId(
   const created = createId();
   if (!isImportAttemptId(created)) return null;
   map[fingerprint] = created;
-  storage.setItem(IMPORT_ATTEMPT_STORAGE_KEY, JSON.stringify(map));
+  storage.setItem(activeImportAttemptStorageKey(), JSON.stringify(map));
   return created;
 }
 
 export function clearDurableImportAttempt(storage: AttemptStorage, fingerprint: string) {
   const map = readAttemptMap(storage);
   delete map[fingerprint];
-  storage.setItem(IMPORT_ATTEMPT_STORAGE_KEY, JSON.stringify(map));
+  delete map[doneKey(fingerprint)];
+  storage.setItem(activeImportAttemptStorageKey(), JSON.stringify(map));
+}
+
+export function importAttemptCompleted(storage: AttemptStorage, fingerprint: string): boolean {
+  return readAttemptMap(storage)[doneKey(fingerprint)] === '1';
+}
+
+export function markImportAttemptCompleted(storage: AttemptStorage, fingerprint: string): void {
+  const map = readAttemptMap(storage);
+  map[doneKey(fingerprint)] = '1';
+  storage.setItem(activeImportAttemptStorageKey(), JSON.stringify(map));
+}
+
+function doneKey(fingerprint: string): string {
+  return `${fingerprint}::done`;
 }
 
 function readAttemptMap(storage: AttemptStorage): Record<string, string> {
   try {
-    const raw = storage.getItem(IMPORT_ATTEMPT_STORAGE_KEY);
+    const raw = storage.getItem(activeImportAttemptStorageKey());
     const parsed = raw ? (JSON.parse(raw) as Record<string, string>) : {};
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {

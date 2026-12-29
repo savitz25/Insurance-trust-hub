@@ -7,6 +7,7 @@ export const ACCOUNT_OWNED_TABLES = [
   'drug_basket_items',
   'saved_calculator_results',
   'provider_comparisons',
+  'provider_comparison_items',
   'insurance_research_wallets',
   'research_sessions',
   'insurance_user_profiles',
@@ -30,4 +31,15 @@ export function callerOwnedRows<T extends { user_id?: string | null; id?: string
 export function assertCallerId(userId: string): string {
   if (!isOpaqueAccountId(userId)) throw new Error('account_id_rejected');
   return userId;
+}
+
+export function firstExportReadError(
+  reads: Array<{ label: string; error?: { message?: string } | null }>,
+): Error | null {
+  for (const read of reads) {
+    if (read.error) {
+      return new Error(read.error.message || `export_read_failed:${read.label}`);
+    }
+  }
+  return null;
 }

@@ -6,11 +6,14 @@
 
 import { newId, nowIso } from '@/lib/my-insurance/plan-types';
 import {
+  isOpaqueAccountId,
+  readGuestItem,
   readPartitionedItem,
   removePartitionedItem,
   writePartitionedItem,
 } from '@/lib/my-insurance/device-partition';
-import { ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
+import { normalizePlanOwner, ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
+import { guestRowEligibleForAccountUpload } from '@/lib/my-insurance/local-merge';
 
 export const RESEARCH_WALLET_KEY = 'ith:research-wallet:v1';
 export const RESEARCH_WALLET_EVENT = 'ith-research-wallet';
@@ -137,8 +140,14 @@ export function saveResearchWallet(
 ): { ok: true } | { ok: false; error: string } {
   if (!isBrowser()) return { ok: false, error: 'Not in browser' };
   try {
-    const owner = ownerForNewPlan() ?? wallet.owner;
-    if (staleAccountWrite(owner)) return { ok: false, error: 'Account research is not writable on this tab.' };
+    const incoming = normalizePlanOwner(wallet.owner);
+    if (staleAccountWrite(incoming)) {
+      return { ok: false, error: 'Account research is not writable on this tab.' };
+    }
+    const owner = isOpaqueAccountId(incoming) ? incoming : (ownerForNewPlan() ?? incoming);
+    if (staleAccountWrite(owner)) {
+      return { ok: false, error: 'Account research is not writable on this tab.' };
+    }
     const next = normalizeWallet({ ...wallet, updatedAt: nowIso(), owner });
     writePartitionedItem(RESEARCH_WALLET_KEY, JSON.stringify(next));
     dispatchChange();
@@ -195,7 +204,22 @@ export function mergeWallets(
     notes: remoteNewer
       ? remote.notes || local.notes
       : local.notes || remote.notes,
+    owner: local.owner ?? remote.owner,
   };
+}
+
+/** Guest-labelled wallet on the shared device key. Unlabelled older wallets stay put. */
+export function guestWalletForAccountUpload(accountId: string): ResearchWallet | null {
+  if (!isBrowser()) return null;
+  try {
+    const raw = readGuestItem(RESEARCH_WALLET_KEY);
+    if (!raw) return null;
+    const wallet = normalizeWallet(JSON.parse(raw));
+    if (!guestRowEligibleForAccountUpload({ owner: wallet.owner }, accountId)) return null;
+    return wallet;
+  } catch {
+    return null;
+  }
 }
 
 export function upsertWalletPlan(

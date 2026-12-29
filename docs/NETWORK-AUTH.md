@@ -1,26 +1,27 @@
 # Network identity — Insurance Trust Hub
 
-**Goal:** One **Ask Trust Hub** account across Move, Insurance, and Lending.  
-**Move is source of truth** for auth UX (magic link default + optional password + Google + Facebook).
+**Goal:** Insurance HQ uses a **My TrustHub** account on this hub.  
+**Move is the UX template** for magic link default + optional password + Google + Facebook.  
+Insurance uses **its own Supabase project**. It does not share Move’s Auth project.
 
 **Production host:** `https://www.insurancetrusthub.com`  
 **Repo:** Insurance-Trust-Hub (production only)
 
 ---
 
-## Shared identity (required for same `auth.users` id)
+## Insurance identity (own Supabase project)
 
-Insurance and Lending Vercel projects must use the **same Supabase Auth project** as Move:
+Insurance authenticates against **this hub’s** Supabase project. Do not point Insurance env at Move’s project.
 
 | Env | Purpose |
 |-----|---------|
-| `NEXT_PUBLIC_SUPABASE_URL` | Shared project URL (must match Move) |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Shared anon key |
+| `NEXT_PUBLIC_SUPABASE_URL` | Insurance Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Insurance anon key |
 | `NEXT_PUBLIC_SITE_URL` | `https://www.insurancetrusthub.com` |
 | `SUPABASE_SERVICE_ROLE_KEY` | Optional (welcome emails, admin generateLink) |
 | `RESEND_API_KEY` / `RESEND_FROM` | Optional branded magic-link mail |
 
-Do **not** hardcode secrets in git.
+Do **not** hardcode secrets in git. Network handoff to other hubs is not repaired in this work.
 
 ---
 
@@ -64,7 +65,7 @@ Post-login default: `/my-insurance` (success/error via `?auth=` helpers in `oaut
 
 ### Supabase Auth → URL configuration (required — human)
 
-Shared project **arepfylnilkjmyduhwbz**. If a hub’s callback is missing from **Redirect URLs**, Supabase falls back to Site URL (Move) → `movetrusthub.com/?code=…`.
+Insurance’s **own** Supabase project. If this hub’s callback is missing from **Redirect URLs**, Supabase falls back to that project’s Site URL.
 
 Add if missing:
 
@@ -98,8 +99,8 @@ Authorized origins / redirect URIs for all three `www` domains.
 
 ### Vercel (Insurance)
 
-- `NEXT_PUBLIC_SUPABASE_URL` = **same value as Move** (project arepfylnilkjmyduhwbz)
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY` = **same as Move**
+- `NEXT_PUBLIC_SUPABASE_URL` = **Insurance’s own** Supabase project (not Move’s)
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY` = Insurance anon key
 - `NEXT_PUBLIC_SITE_URL` = `https://www.insurancetrusthub.com` (must be Insurance, not Move)
 
 ---
@@ -154,7 +155,7 @@ Full write-up: `docs/NETWORK-SSO-HANDOFF.md`.
 ## Human tests
 
 1. Guest My Insurance works without account.  
-2. Magic link or Google → signed in; same user id as Move when env is shared.  
+2. Magic link or Google → signed in on Insurance’s own Supabase project.  
 3. Sign out → multi-plan library remains.  
 4. No login wall on research pages.  
 5. Facebook smoke-test when app review allows.  

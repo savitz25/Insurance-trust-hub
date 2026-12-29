@@ -1,0 +1,43 @@
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { MyInsuranceProvider, useMyInsurance } from '@/components/my-insurance/my-insurance-provider';
+import { MyInsuranceDashboard } from '@/components/my-insurance/my-insurance-dashboard';
+import { PrescriptionDrugBasket } from '@/components/tools/prescription-drug-basket';
+import { ResearchWalletPanel } from '@/components/my-insurance/research-wallet-panel';
+import { SaveProviderButton } from '@/components/my-insurance/save-provider-button';
+import { SaveResearchSessionButton } from '@/components/my-insurance/save-research-session-button';
+
+function Grab() {
+  globalThis.__mi = useMyInsurance();
+  return null;
+}
+
+globalThis.__mount = (page, initial = null) => {
+  const el = document.createElement('div');
+  document.body.append(el);
+  const r = createRoot(el);
+  const pages = {
+    dash: <MyInsuranceDashboard initial={initial} />,
+    rx: <PrescriptionDrugBasket />,
+    wallet: <ResearchWalletPanel />,
+    save: <SaveProviderButton providerSlug="x-agency" providerName="X Agency" />,
+    sess: (
+      <SaveResearchSessionButton
+        session={{ title: 'My session', source: 'profile', resumeHref: '/r' }}
+      />
+    ),
+  };
+  r.render(
+    <MyInsuranceProvider>
+      <Grab />
+      {pages[page]}
+    </MyInsuranceProvider>,
+  );
+  return {
+    el,
+    unmount() {
+      r.unmount();
+      el.remove();
+    },
+  };
+};

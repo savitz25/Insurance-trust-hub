@@ -1,5 +1,12 @@
 /** Client-side prescription drug basket — structured for future My Health account sync. */
 
+import {
+  isOpaqueAccountId,
+  readPartitionedItem,
+  writePartitionedItem,
+} from '@/lib/my-insurance/device-partition';
+import { normalizePlanOwner, ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
+
 export const PRESCRIPTION_BASKET_STORAGE_KEY = 'ith:prescription-basket:v1';
 
 export const MEDICATION_FORMS = [
@@ -25,6 +32,8 @@ export type PrescriptionItem = {
   notes?: string;
   createdAt: string;
   updatedAt: string;
+  /** Opaque account id or `guest`. Omitted on older unlabelled device rows. */
+  owner?: string;
 };
 
 export type PrescriptionBasketDraft = {
@@ -133,11 +142,11 @@ export function formatBasketForEmail(items: PrescriptionItem[]): string {
 export function loadBasketFromStorage(): PrescriptionItem[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = localStorage.getItem(PRESCRIPTION_BASKET_STORAGE_KEY);
+    const raw = readPartitionedItem(PRESCRIPTION_BASKET_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isPrescriptionItem);
+    return parsed.filter(isPrescriptionItem).filter((item) => !staleAccountWrite(item.owner));
   } catch {
     return [];
   }
@@ -146,7 +155,17 @@ export function loadBasketFromStorage(): PrescriptionItem[] {
 export function saveBasketToStorage(items: PrescriptionItem[]): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(PRESCRIPTION_BASKET_STORAGE_KEY, JSON.stringify(items));
+    const incomingOwner = normalizePlanOwner(items.find((item) => item.owner)?.owner);
+    if (staleAccountWrite(incomingOwner)) return;
+    const owner = isOpaqueAccountId(incomingOwner)
+      ? incomingOwner
+      : (ownerForNewPlan() ?? incomingOwner);
+    if (staleAccountWrite(owner)) return;
+    const labelled = items.map((item) => ({
+      ...item,
+      owner: item.owner ?? owner,
+    }));
+    writePartitionedItem(PRESCRIPTION_BASKET_STORAGE_KEY, JSON.stringify(labelled));
   } catch {
     // Quota or private mode — fail silently; UI still works for session
   }

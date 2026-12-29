@@ -38,8 +38,20 @@ import {
   handleInsuranceAuthIdentity,
   markIdentityCheckPending,
 } from '@/lib/my-insurance/account-tab';
-import { armIdentityCheckIfUnchecked } from '@/lib/my-insurance/plan-owner';
+import { armIdentityCheckIfUnchecked, readAccountEpoch } from '@/lib/my-insurance/plan-owner';
 import { ACCOUNT_PLAN_RELEASE_COOKIE } from '@/lib/my-insurance/account-plan-release-cookie';
+import {
+  accountFlightApplies,
+  captureAccountFlight,
+  welcomeCloudListApplies,
+} from '@/lib/my-insurance/account-upload';
+import { guestCalculatorSnapshotsForMerge } from '@/lib/my-insurance/storage';
+import {
+  deviceImportFingerprint,
+  durableImportAttemptId,
+  importAttemptCompleted,
+  markImportAttemptCompleted,
+} from '@/lib/my-insurance/guest-import-plan';
 import { toast } from 'sonner';
 
 type AuthContext = 'provider' | 'general';
@@ -165,33 +177,50 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
    */
   const syncAuthContinuity = useCallback(async (opts?: { announce?: boolean }) => {
     if (typeof window === 'undefined') return;
+    const started = captureAccountFlight();
+    if (!accountFlightApplies(started) || !started.accountId) return;
+
+    const stillThisAccount = () =>
+      accountFlightApplies(started) && welcomeCloudListApplies(started.accountId);
 
     const plansBefore = snapshotLocalPlans();
     const localList = collectLocalProvidersForMerge();
     let importedToCloud = 0;
     let importedToLocal = 0;
 
-    // Local → cloud (optional overlay). Empty cloud is fine; we still keep local plans.
-    if (localList.length > 0) {
-      const res = await mergeGuestProvidersAction(localList);
-      if (res.ok && res.merged > 0) {
-        importedToCloud = res.merged;
+    const attemptStorage = localStorage;
+    const providerFingerprint = `${started.accountId}:providers:${deviceImportFingerprint({
+      providerSlugs: localList.map((p) => p.providerSlug),
+    })}`;
+    if (localList.length > 0 && !importAttemptCompleted(attemptStorage, providerFingerprint)) {
+      durableImportAttemptId(attemptStorage, providerFingerprint, () => crypto.randomUUID());
+      const res = await mergeGuestProvidersAction(localList, started.accountId);
+      if (!stillThisAccount()) return;
+      if (res.ok) {
+        markImportAttemptCompleted(attemptStorage, providerFingerprint);
+        if (res.merged > 0) importedToCloud = res.merged;
       }
     }
 
     try {
-      const { getToolSnapshots } = await import('@/lib/my-insurance/storage');
-      const snaps = getToolSnapshots();
-      if (snaps.length > 0) {
-        await mergeGuestCalculatorSnapshotsAction(
+      const snaps = guestCalculatorSnapshotsForMerge();
+      const calcFingerprint = `${started.accountId}:calcs:${JSON.stringify(
+        snaps.map((s) => s.id).sort(),
+      )}`;
+      if (snaps.length > 0 && !importAttemptCompleted(attemptStorage, calcFingerprint)) {
+        durableImportAttemptId(attemptStorage, calcFingerprint, () => crypto.randomUUID());
+        const res = await mergeGuestCalculatorSnapshotsAction(
           snaps.map((s) => ({
             toolId: s.toolId,
             title: s.title,
             summary: s.summary,
             href: s.href,
             payload: s.payload,
-          }))
+          })),
+          started.accountId,
         );
+        if (!stillThisAccount()) return;
+        if (res.ok) markImportAttemptCompleted(attemptStorage, calcFingerprint);
       }
     } catch {
       /* local research remains on device */
@@ -199,18 +228,23 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
 
     try {
       const sessions = guestSessionsForMerge();
-      if (sessions.length > 0) {
-        await mergeGuestResearchSessionsAction(sessions);
+      const sessionFingerprint = `${started.accountId}:sessions:${JSON.stringify(
+        sessions.map((s) => s.resumeHref).sort(),
+      )}`;
+      if (sessions.length > 0 && !importAttemptCompleted(attemptStorage, sessionFingerprint)) {
+        durableImportAttemptId(attemptStorage, sessionFingerprint, () => crypto.randomUUID());
+        const res = await mergeGuestResearchSessionsAction(sessions, started.accountId);
+        if (!stillThisAccount()) return;
+        if (res.ok) markImportAttemptCompleted(attemptStorage, sessionFingerprint);
       }
     } catch {
       /* guest sessions stay on device */
     }
 
-    // Cloud → local (additive only onto active plan)
     try {
       const dash = await getMyInsuranceDashboardData();
+      if (!stillThisAccount()) return;
       const cloudRows = dash?.savedProviders ?? [];
-      // Explicit: empty cloud must not rewrite or clear multi-plan library
       if (cloudRows.length > 0) {
         importedToLocal = importCloudProvidersIntoLocal(
           cloudRows.map((p) => ({
@@ -222,6 +256,8 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
     } catch {
       /* ignore — local remains source of truth */
     }
+
+    if (!stillThisAccount()) return;
 
     const plansAfter = snapshotLocalPlans();
     if (
@@ -236,6 +272,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
     }
 
     const cloudSlugs = await listSavedProviderSlugsAction();
+    if (!stillThisAccount()) return;
     setSavedProviderSlugs(unionSlugs(cloudSlugs, localProviderSlugs()));
 
     if (opts?.announce && (localList.length > 0 || importedToLocal > 0 || importedToCloud > 0)) {
@@ -253,7 +290,8 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
     const supabase = createBrowserSupabaseClient();
     let mounted = true;
 
-    const recheckSignedInAccount = () => {
+    const recheckSignedInAccount = (opts?: { importGuest?: boolean }) => {
+      const startedEpoch = readAccountEpoch();
       markIdentityCheckPending();
       applyServerAccountPlanRelease(document.cookie, () => {
         document.cookie = `${ACCOUNT_PLAN_RELEASE_COOKIE}=; Path=/; Max-Age=0`;
@@ -266,13 +304,14 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       }
       void supabase.auth.getUser().then(({ data }) => {
         if (!mounted) return;
+        if (readAccountEpoch() !== startedEpoch) return;
         handleInsuranceAuthIdentity(data.user?.id ?? null);
         setUser(data.user ?? null);
         setLoading(false);
         if (data.user) {
           void ensureUserProfileAction();
           void executePending();
-          void syncAuthContinuity({ announce: false });
+          if (opts?.importGuest) void syncAuthContinuity({ announce: false });
         } else {
           setSavedProviderSlugs(new Set(localProviderSlugs()));
         }
@@ -285,22 +324,25 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
         setSavedProviderSlugs(new Set(localProviderSlugs()));
       }
     };
+    const onFocusOrShow = () => {
+      recheckSignedInAccount();
+    };
     const onVisible = () => {
       if (document.visibilityState === 'visible') recheckSignedInAccount();
     };
 
-    recheckSignedInAccount();
+    recheckSignedInAccount({ importGuest: true });
     window.addEventListener('storage', onStorage);
-    window.addEventListener('focus', recheckSignedInAccount);
-    window.addEventListener('pageshow', recheckSignedInAccount);
+    window.addEventListener('focus', onFocusOrShow);
+    window.addEventListener('pageshow', onFocusOrShow);
     document.addEventListener('visibilitychange', onVisible);
 
     if (!supabase) {
       return () => {
         mounted = false;
         window.removeEventListener('storage', onStorage);
-        window.removeEventListener('focus', recheckSignedInAccount);
-        window.removeEventListener('pageshow', recheckSignedInAccount);
+        window.removeEventListener('focus', onFocusOrShow);
+        window.removeEventListener('pageshow', onFocusOrShow);
         document.removeEventListener('visibilitychange', onVisible);
       };
     }
@@ -332,10 +374,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
     });
 
     const onStore = () => {
-      setSavedProviderSlugs((prev) => {
-        const local = localProviderSlugs();
-        return unionSlugs(Array.from(prev), local);
-      });
+      setSavedProviderSlugs(new Set(localProviderSlugs()));
     };
     window.addEventListener('ith-my-insurance-store', onStore);
 
@@ -344,8 +383,8 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       subscription.unsubscribe();
       window.removeEventListener('ith-my-insurance-store', onStore);
       window.removeEventListener('storage', onStorage);
-      window.removeEventListener('focus', recheckSignedInAccount);
-      window.removeEventListener('pageshow', recheckSignedInAccount);
+      window.removeEventListener('focus', onFocusOrShow);
+      window.removeEventListener('pageshow', onFocusOrShow);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [executePending, syncAuthContinuity]);

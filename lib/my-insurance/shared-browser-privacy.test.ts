@@ -25,7 +25,14 @@ import {
 } from './auth-continuity';
 import { getBaseGuestSavedProviders, getGuestSavedProviders, saveGuestProvider } from './guest-storage';
 import { loadResearchWallet, saveResearchWallet } from './research-wallet';
+import { saveState } from './storage';
 import { MY_INSURANCE_STORE_KEY } from './constants';
+import {
+  loadBasketFromStorage,
+  PRESCRIPTION_BASKET_STORAGE_KEY,
+  saveBasketToStorage,
+} from '@/lib/tools/prescription-basket';
+import { guestSessionsForMerge } from './session-storage';
 
 const ACCOUNT_A = '11111111-1111-4111-8111-111111111111';
 const ACCOUNT_B = '22222222-2222-4222-8222-222222222222';
@@ -321,4 +328,152 @@ test('wallet merge after identity stays off the guest key', () => {
   assert.equal(loadResearchWallet().notes, 'guest-note');
   handleInsuranceAuthIdentity(ACCOUNT_A);
   assert.equal(loadResearchWallet().notes, 'account-note');
+});
+
+test('prescription basket is partitioned and reset off the shared key', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  saveBasketToStorage([
+    {
+      id: 'm1',
+      name: 'Metformin',
+      strength: '500 mg',
+      form: 'Tablet',
+      dosage: '1 daily',
+      createdAt: 't',
+      updatedAt: 't',
+    },
+  ]);
+  assert.equal(
+    (localStorage.getItem(storageKeyFor(PRESCRIPTION_BASKET_STORAGE_KEY, ACCOUNT_A)) || '').includes(
+      'Metformin',
+    ),
+    true,
+  );
+  assert.equal(localStorage.getItem(PRESCRIPTION_BASKET_STORAGE_KEY), null);
+  handleInsuranceAuthIdentity(null);
+  assert.equal(
+    loadBasketFromStorage().some((item) => item.name === 'Metformin'),
+    false,
+  );
+  handleInsuranceAuthIdentity(ACCOUNT_B);
+  assert.equal(
+    loadBasketFromStorage().some((item) => item.name === 'Metformin'),
+    false,
+  );
+});
+
+test('saveState and saveResearchWallet reject a stale account instead of relabeling', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  const saved = saveState({
+    version: 2,
+    activePlanId: null,
+    plans: [],
+    savedProviders: [],
+    owner: ACCOUNT_A,
+  });
+  assert.equal(saved.ok, true);
+  handleInsuranceAuthIdentity(ACCOUNT_B);
+  const rejected = saveState({
+    version: 2,
+    activePlanId: null,
+    plans: [],
+    savedProviders: [],
+    owner: ACCOUNT_A,
+  });
+  assert.equal(rejected.ok, false);
+  const walletRejected = saveResearchWallet({
+    version: 1,
+    updatedAt: 't',
+    plans: [],
+    doctors: [],
+    drugs: [{ id: 'a1', rxcui: '1', name: 'A-private', savedAt: 't' }],
+    preferences: {},
+    notes: 'a-private',
+    owner: ACCOUNT_A,
+  });
+  assert.equal(walletRejected.ok, false);
+  assert.equal((readPartitionedItem('ith:research-wallet:v1') || '').includes('a-private'), false);
+});
+
+test('unlabelled older device data stays on the device and is never uploaded', () => {
+  installBrowser();
+  localStorage.setItem(
+    'ith-my-insurance-saved-providers-v1',
+    JSON.stringify([{ providerSlug: 'live-unlabelled', providerName: 'Live', savedAt: 't' }]),
+  );
+  localStorage.setItem(
+    'ith-research-sessions-v1',
+    JSON.stringify([
+      {
+        id: 's1',
+        title: 'Old session',
+        source: 'profile',
+        resumeHref: '/old',
+        created_at: 't',
+        updated_at: 't',
+      },
+    ]),
+  );
+  handleInsuranceAuthIdentity(ACCOUNT_B);
+  const upload = collectLocalProvidersForMerge();
+  assert.equal(
+    upload.some((row) => row.providerSlug === 'live-unlabelled'),
+    false,
+  );
+  assert.equal(
+    guestSessionsForMerge().some((row) => row.resumeHref === '/old'),
+    false,
+  );
+  handleInsuranceAuthIdentity(null);
+  saveGuestProvider('new-guest', 'New Guest');
+  assert.equal(
+    getGuestSavedProviders().some((row) => row.owner === 'guest' && row.providerSlug === 'new-guest'),
+    true,
+  );
+  handleInsuranceAuthIdentity(ACCOUNT_B);
+  const guestUpload = collectLocalProvidersForMerge();
+  assert.equal(
+    guestUpload.some((row) => row.providerSlug === 'new-guest'),
+    true,
+  );
+  assert.equal(
+    guestUpload.some((row) => row.providerSlug === 'live-unlabelled'),
+    false,
+  );
+});
+
+test('collectLocalProvidersForMerge keeps the owner label', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  saveGuestProvider('kept-owner', 'Kept');
+  const rows = collectLocalProvidersForMerge();
+  const kept = rows.find((row) => row.providerSlug === 'kept-owner');
+  assert.equal(kept?.owner, ACCOUNT_A);
+});
+
+test('delete also clears the prescription partition', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  saveBasketToStorage([
+    {
+      id: 'm1',
+      name: 'Metformin',
+      strength: '500 mg',
+      form: 'Tablet',
+      dosage: '1 daily',
+      createdAt: 't',
+      updatedAt: 't',
+    },
+  ]);
+  clearAccountPartition(localStorage, ACCOUNT_A);
+  assert.equal(localStorage.getItem(storageKeyFor(PRESCRIPTION_BASKET_STORAGE_KEY, ACCOUNT_A)), null);
+});
+
+test('CLASS_G includes the prescription basket key', () => {
+  assert.equal(
+    (CLASS_G_STORAGE_KEYS as readonly string[]).includes(PRESCRIPTION_BASKET_STORAGE_KEY),
+    true,
+  );
 });

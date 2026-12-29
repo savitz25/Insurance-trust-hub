@@ -40,6 +40,12 @@ import {
   loadLocalAccountDrugBasket,
 } from '@/lib/my-insurance/drug-basket-local';
 import type { DrugBasketItemRow } from '@/lib/my-insurance/types';
+import {
+  accountFlightApplies,
+  captureAccountFlight,
+  welcomeCloudListApplies,
+} from '@/lib/my-insurance/account-upload';
+import { ownerForNewPlan } from '@/lib/my-insurance/plan-owner';
 import { toast } from 'sonner';
 
 function normalizeForm(form: string | null | undefined): MedicationForm {
@@ -51,6 +57,7 @@ function normalizeForm(form: string | null | undefined): MedicationForm {
 
 function cloudItemsToLocal(rows: DrugBasketItemRow[]): PrescriptionItem[] {
   const now = new Date().toISOString();
+  const owner = ownerForNewPlan();
   return rows.map((row) => ({
     id: row.id || createPrescriptionId(),
     name: row.name,
@@ -61,6 +68,7 @@ function cloudItemsToLocal(rows: DrugBasketItemRow[]): PrescriptionItem[] {
     notes: row.notes || undefined,
     createdAt: row.created_at || now,
     updatedAt: now,
+    owner,
   }));
 }
 
@@ -75,9 +83,18 @@ export function PrescriptionDrugBasket() {
   const [errors, setErrors] = useState<Partial<Record<keyof PrescriptionBasketDraft, string>>>({});
   const [confirmClear, setConfirmClear] = useState(false);
   const [loadedFromAccount, setLoadedFromAccount] = useState(false);
+  const accountKey = mi?.user?.id ?? 'guest';
+  const [boundAccount, setBoundAccount] = useState(accountKey);
+  if (boundAccount !== accountKey) {
+    setBoundAccount(accountKey);
+    setItems([]);
+    setHydrated(false);
+    setLoadedFromAccount(false);
+  }
 
   useEffect(() => {
     let cancelled = false;
+    const started = captureAccountFlight();
 
     async function hydrate() {
       const params =
@@ -91,7 +108,7 @@ export function PrescriptionDrugBasket() {
 
       // Prefer device draft unless HQ asked to load the account basket for edit
       if (draftLocal.length > 0 && !forceAccount) {
-        if (!cancelled) {
+        if (!cancelled && accountFlightApplies(started)) {
           setItems(draftLocal);
           setHydrated(true);
         }
@@ -101,7 +118,14 @@ export function PrescriptionDrugBasket() {
       // Signed-in: preload account basket into the tool
       if (mi?.user && !mi.loading) {
         const res = await getDrugBasketAction();
-        if (!cancelled && res.ok && res.basket?.items?.length) {
+        if (
+          cancelled ||
+          !accountFlightApplies(started) ||
+          !welcomeCloudListApplies(started.accountId)
+        ) {
+          return;
+        }
+        if (res.ok && res.basket?.items?.length) {
           const mapped = cloudItemsToLocal(res.basket.items);
           setItems(mapped);
           saveBasketToStorage(mapped);
@@ -111,8 +135,13 @@ export function PrescriptionDrugBasket() {
           return;
         }
         const localAccount = loadLocalAccountDrugBasket(mi.user.id);
-        if (!cancelled && localAccount?.items?.length) {
+        if (
+          !cancelled &&
+          accountFlightApplies(started) &&
+          localAccount?.items?.length
+        ) {
           const now = new Date().toISOString();
+          const owner = ownerForNewPlan();
           const mapped: PrescriptionItem[] = localAccount.items.map((item) => ({
             id: createPrescriptionId(),
             name: item.name,
@@ -123,6 +152,7 @@ export function PrescriptionDrugBasket() {
             notes: item.notes || undefined,
             createdAt: now,
             updatedAt: now,
+            owner,
           }));
           setItems(mapped);
           saveBasketToStorage(mapped);
@@ -132,7 +162,7 @@ export function PrescriptionDrugBasket() {
         }
       }
 
-      if (!cancelled) {
+      if (!cancelled && accountFlightApplies(started)) {
         setItems(draftLocal);
         setHydrated(true);
       }
@@ -144,12 +174,13 @@ export function PrescriptionDrugBasket() {
     return () => {
       cancelled = true;
     };
-  }, [mi?.user, mi?.loading]);
+  }, [mi?.user, mi?.loading, accountKey]);
 
   useEffect(() => {
     if (!hydrated) return;
+    if (boundAccount !== accountKey) return;
     saveBasketToStorage(items);
-  }, [items, hydrated]);
+  }, [items, hydrated, boundAccount, accountKey]);
 
   useEffect(() => {
     if (!feedback) return;

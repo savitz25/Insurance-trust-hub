@@ -6,7 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { requireAuthenticatedUser } from '@/lib/my-insurance/auth';
 import { markAccountPlanRelease } from '@/lib/my-insurance/account-plan-release.server';
 import { countFromResult } from '@/lib/my-insurance/account-activity';
-import { assertCallerId, callerOwnedRows } from '@/lib/my-insurance/account-data';
+import { assertCallerId, callerOwnedRows, firstExportReadError } from '@/lib/my-insurance/account-data';
 import { MY_INSURANCE_PATH } from '@/lib/my-insurance/constants';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -39,15 +39,48 @@ export async function exportAccountDataAction() {
     supabase.from('reviews').select('*').eq('user_id', userId),
   ]);
 
+  const readError = firstExportReadError([
+    { label: 'profile', error: profile.error },
+    { label: 'providers', error: providers.error },
+    { label: 'baskets', error: baskets.error },
+    { label: 'calculators', error: calculators.error },
+    { label: 'comparisons', error: comparisons.error },
+    { label: 'wallets', error: wallets.error },
+    { label: 'sessions', error: sessions.error },
+    { label: 'reviews', error: reviews.error },
+  ]);
+  if (readError) throw readError;
+
   const ownedBaskets = callerOwnedRows(baskets.data ?? [], userId);
   const basketIds = ownedBaskets
     .map((row) => row.id)
     .filter((id): id is string => typeof id === 'string');
   let items: unknown[] = [];
   if (basketIds.length > 0) {
-    const { data } = await supabase.from('drug_basket_items').select('*').in('basket_id', basketIds);
-    items = (data ?? []).filter((row: { basket_id?: string }) =>
+    const basketItems = await supabase.from('drug_basket_items').select('*').in('basket_id', basketIds);
+    if (basketItems.error) {
+      throw new Error(basketItems.error.message || 'export_read_failed:drug_basket_items');
+    }
+    items = (basketItems.data ?? []).filter((row: { basket_id?: string }) =>
       typeof row.basket_id === 'string' && basketIds.includes(row.basket_id),
+    );
+  }
+
+  const ownedComparisons = callerOwnedRows(comparisons.data ?? [], userId);
+  const comparisonIds = ownedComparisons
+    .map((row) => row.id)
+    .filter((id): id is string => typeof id === 'string');
+  let comparisonItems: unknown[] = [];
+  if (comparisonIds.length > 0) {
+    const comparisonItemRows = await supabase
+      .from('provider_comparison_items')
+      .select('*')
+      .in('comparison_id', comparisonIds);
+    if (comparisonItemRows.error) {
+      throw new Error(comparisonItemRows.error.message || 'export_read_failed:provider_comparison_items');
+    }
+    comparisonItems = (comparisonItemRows.data ?? []).filter((row: { comparison_id?: string }) =>
+      typeof row.comparison_id === 'string' && comparisonIds.includes(row.comparison_id),
     );
   }
 
@@ -59,7 +92,8 @@ export async function exportAccountDataAction() {
     drugBaskets: callerOwnedRows(baskets.data ?? [], userId),
     drugBasketItems: items,
     savedCalculatorResults: callerOwnedRows(calculators.data ?? [], userId),
-    providerComparisons: callerOwnedRows(comparisons.data ?? [], userId),
+    providerComparisons: ownedComparisons,
+    providerComparisonItems: comparisonItems,
     insuranceResearchWallets: callerOwnedRows(wallets.data ?? [], userId),
     researchSessions: callerOwnedRows(sessions.data ?? [], userId),
     reviews: callerOwnedRows(reviews.data ?? [], userId),
@@ -131,7 +165,7 @@ export async function getInsuranceAccountCountsAction() {
     supabase.from('saved_calculator_results').select('id', { count: 'exact', head: true }).eq('user_id', userId),
     supabase.from('provider_comparisons').select('id', { count: 'exact', head: true }).eq('user_id', userId),
     supabase.from('research_sessions').select('id', { count: 'exact', head: true }).eq('user_id', userId),
-    supabase.from('insurance_research_wallets').select('id', { count: 'exact', head: true }).eq('user_id', userId),
+    supabase.from('insurance_research_wallets').select('user_id', { count: 'exact', head: true }).eq('user_id', userId),
     supabase.from('reviews').select('id', { count: 'exact', head: true }).eq('user_id', userId),
   ]);
 

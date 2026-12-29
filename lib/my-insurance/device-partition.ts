@@ -9,7 +9,7 @@
 export const ACTIVE_PARTITION_KEY = 'ith-active-account-partition';
 export const HIDDEN_UNKNOWN_OWNER_KEY = 'ith-hidden-unknown-owner-v1';
 export const GUEST_PARTITION = 'guest';
-export const PARTITION_MIGRATED_KEY = 'ith-device-partition-migrated-v1';
+export const PARTITION_MIGRATED_KEY = 'ith-device-partition-migrated-v2';
 
 export const CLASS_G_STORAGE_KEYS = [
   'ith:my-insurance:v1',
@@ -19,6 +19,15 @@ export const CLASS_G_STORAGE_KEYS = [
   'ith-research-sessions-v1',
   'ith:research-wallet:v1',
   'ith:my-insurance-drug-basket:v1',
+  'ith:prescription-basket:v1',
+] as const;
+
+/** Control records scoped to an account. Not guest research. */
+export const ACCOUNT_CONTROL_STORAGE_KEYS = ['ith-guest-import-attempts-v1'] as const;
+
+export const ACCOUNT_SCOPED_STORAGE_KEYS = [
+  ...CLASS_G_STORAGE_KEYS,
+  ...ACCOUNT_CONTROL_STORAGE_KEYS,
 ] as const;
 
 export type ClassGStorageKey = (typeof CLASS_G_STORAGE_KEYS)[number];
@@ -70,7 +79,7 @@ export function hideAccountResearchOnSignOut(storage: { removeItem: (key: string
 export function clearAccountPartition(
   storage: { removeItem: (key: string) => void },
   accountId: string,
-  bases: readonly string[] = CLASS_G_STORAGE_KEYS,
+  bases: readonly string[] = ACCOUNT_SCOPED_STORAGE_KEYS,
 ): void {
   if (!isOpaqueAccountId(accountId)) throw new Error('partition_rejected');
   for (const base of bases) {

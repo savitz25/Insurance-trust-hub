@@ -1,4 +1,5 @@
 import { ACCOUNT_PLAN_RELEASE_COOKIE } from '@/lib/my-insurance/account-plan-release-cookie';
+import { PENDING_SAVE_ACTION_KEY } from '@/lib/my-insurance/constants';
 import {
   activeAccountPartition,
   isOpaqueAccountId,
@@ -46,6 +47,13 @@ export function handleInsuranceAuthIdentity(nextAccountId: string | null): void 
   const accountChanged = previous !== next;
   if (accountChanged) {
     bumpAccountEpoch();
+    if (previous != null) {
+      try {
+        sessionStorage.removeItem(PENDING_SAVE_ACTION_KEY);
+      } catch {
+        // Session storage can be blocked.
+      }
+    }
     notifyDeviceChanged();
   }
   markIdentityCheckFinished();

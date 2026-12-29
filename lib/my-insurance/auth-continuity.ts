@@ -41,6 +41,7 @@ export function collectLocalProvidersForMerge(): GuestSavedProvider[] {
           providerSlug: p.providerSlug,
           providerName: p.providerName || p.providerSlug,
           savedAt: stamp || new Date().toISOString(),
+          owner: p.owner ?? state.owner,
         });
         continue;
       }
@@ -50,6 +51,7 @@ export function collectLocalProvidersForMerge(): GuestSavedProvider[] {
           providerSlug: p.providerSlug,
           providerName: p.providerName || prev.providerName,
           savedAt: stamp,
+          owner: p.owner ?? prev.owner ?? state.owner,
         });
       }
     }
@@ -69,7 +71,7 @@ export function collectLocalProvidersForMerge(): GuestSavedProvider[] {
     for (const g of getBaseGuestSavedProviders()) {
       if (!g?.providerSlug) continue;
       if (!bySlug.has(g.providerSlug)) {
-        bySlug.set(g.providerSlug, { ...g, owner: g.owner ?? 'guest' });
+        bySlug.set(g.providerSlug, { ...g });
       }
     }
     return filterGuestRowsForAccountUpload(Array.from(bySlug.values()), accountId);

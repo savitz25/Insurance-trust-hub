@@ -121,6 +121,8 @@ export type ResearchSessionRow = ResearchSessionInput & {
   user_id?: string;
   created_at: string;
   updated_at: string;
+  /** Opaque account id or `guest`. Omitted on older unlabelled device rows. */
+  owner?: string;
 };
 
 export type LicenseFreshnessItem = {
