@@ -52,3 +52,30 @@ export function captureAccountFlight(): AccountFlight {
 export function accountFlightApplies(started: AccountFlight): boolean {
   return activeAccountPartition() === started.accountId && readAccountEpoch() === started.epoch;
 }
+
+/** Drop a cloud read when the server's account is not the tab that started it. */
+export function cloudReadMatchesTab(
+  started: AccountFlight,
+  listedAccountId: string | null | undefined,
+): boolean {
+  if (!accountFlightApplies(started) || !started.accountId) return false;
+  if (listedAccountId && listedAccountId !== started.accountId) return false;
+  return welcomeCloudListApplies(started.accountId);
+}
+
+export function normalizeCloudSlugList(
+  result: unknown,
+): { accountId?: string | null; slugs: string[] } {
+  if (Array.isArray(result)) {
+    return { slugs: result.filter((value): value is string => typeof value === 'string') };
+  }
+  if (result && typeof result === 'object') {
+    const row = result as { accountId?: unknown; slugs?: unknown };
+    const slugs = Array.isArray(row.slugs)
+      ? row.slugs.filter((value): value is string => typeof value === 'string')
+      : [];
+    const accountId = typeof row.accountId === 'string' ? row.accountId : null;
+    return { accountId, slugs };
+  }
+  return { slugs: [] };
+}

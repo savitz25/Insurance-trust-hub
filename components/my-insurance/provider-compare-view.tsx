@@ -6,6 +6,7 @@ import { BookmarkPlus, Mail, Shield } from 'lucide-react';
 import type { Provider } from '@/types/provider';
 import { Button } from '@/components/ui/button';
 import { saveComparisonAction } from '@/actions/my-insurance';
+import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import { COMPARE_PATH } from '@/lib/my-insurance/constants';
 import { toast } from 'sonner';
@@ -82,11 +83,17 @@ export function ProviderCompareView({ providers, comparisonId }: Props) {
       toast.message('Sign in to save this comparison');
       return;
     }
+    const expectedAccountId = mi.user.id;
     startTransition(async () => {
+      const bound = await bindSignedInWrite(expectedAccountId);
+      if (!bound.ok) {
+        toast.error(bound.error);
+        return;
+      }
       const res = await saveComparisonAction({
         providers: providers.map((p) => ({ slug: p.slug, name: p.name })),
         sendEmail: true,
-      });
+      }, bound.accountId);
       if (res.ok) {
         setSavedId(res.id);
         toast.success('Comparison saved to Insurance HQ');

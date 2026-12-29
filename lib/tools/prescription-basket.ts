@@ -2,10 +2,14 @@
 
 import {
   isOpaqueAccountId,
+  readGuestItem,
   readPartitionedItem,
+  removeGuestItem,
+  writeGuestItem,
   writePartitionedItem,
 } from '@/lib/my-insurance/device-partition';
-import { normalizePlanOwner, ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
+import { guestRowEligibleForAccountUpload } from '@/lib/my-insurance/local-merge';
+import { staleAccountWrite } from '@/lib/my-insurance/plan-owner';
 
 export const PRESCRIPTION_BASKET_STORAGE_KEY = 'ith:prescription-basket:v1';
 
@@ -155,19 +159,54 @@ export function loadBasketFromStorage(): PrescriptionItem[] {
 export function saveBasketToStorage(items: PrescriptionItem[]): void {
   if (typeof window === 'undefined') return;
   try {
-    const incomingOwner = normalizePlanOwner(items.find((item) => item.owner)?.owner);
-    if (staleAccountWrite(incomingOwner)) return;
-    const owner = isOpaqueAccountId(incomingOwner)
-      ? incomingOwner
-      : (ownerForNewPlan() ?? incomingOwner);
-    if (staleAccountWrite(owner)) return;
-    const labelled = items.map((item) => ({
-      ...item,
-      owner: item.owner ?? owner,
-    }));
-    writePartitionedItem(PRESCRIPTION_BASKET_STORAGE_KEY, JSON.stringify(labelled));
+    if (items.some((item) => staleAccountWrite(item.owner))) return;
+    writePartitionedItem(PRESCRIPTION_BASKET_STORAGE_KEY, JSON.stringify(items));
   } catch {
     // Quota or private mode — fail silently; UI still works for session
+  }
+}
+
+export function guestPrescriptionsForAccountUpload(accountId: string): PrescriptionItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = readGuestItem(PRESCRIPTION_BASKET_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(isPrescriptionItem)
+      .filter((item) => guestRowEligibleForAccountUpload({ owner: item.owner }, accountId));
+  } catch {
+    return [];
+  }
+}
+
+export function claimImportedGuestPrescriptions(accountId: string): void {
+  if (typeof window === 'undefined' || !isOpaqueAccountId(accountId)) return;
+  try {
+    const raw = readGuestItem(PRESCRIPTION_BASKET_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return;
+    const items = parsed.filter(isPrescriptionItem);
+    const claimed = items
+      .filter((item) => guestRowEligibleForAccountUpload({ owner: item.owner }, accountId))
+      .map((item) => ({ ...item, owner: accountId }));
+    const remain = items.filter(
+      (item) => !guestRowEligibleForAccountUpload({ owner: item.owner }, accountId),
+    );
+    if (remain.length === 0) removeGuestItem(PRESCRIPTION_BASKET_STORAGE_KEY);
+    else writeGuestItem(PRESCRIPTION_BASKET_STORAGE_KEY, JSON.stringify(remain));
+    if (claimed.length === 0) return;
+    const current = loadBasketFromStorage();
+    const byId = new Map(current.map((item) => [item.id, item]));
+    for (const item of claimed) byId.set(item.id, item);
+    writePartitionedItem(
+      PRESCRIPTION_BASKET_STORAGE_KEY,
+      JSON.stringify([...byId.values()]),
+    );
+  } catch {
+    /* guest list stays on the device */
   }
 }
 

@@ -40,8 +40,10 @@ import { trackMarketplaceEvent } from '@/lib/marketplace/analytics';
 import {
   accountFlightApplies,
   captureAccountFlight,
-  welcomeCloudListApplies,
+  cloudReadMatchesTab,
 } from '@/lib/my-insurance/account-upload';
+import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
+import { claimImportedGuestWallet } from '@/lib/my-insurance/research-wallet';
 import { toast } from 'sonner';
 
 function money(n: number | null | undefined): string {
@@ -88,24 +90,28 @@ export function ResearchWalletPanel() {
       setSyncing(true);
       try {
         const res = await getResearchWalletCloudAction();
-        if (cancelled || !accountFlightApplies(started) || !welcomeCloudListApplies(started.accountId)) {
+        const listedId = res.ok ? res.accountId : null;
+        if (cancelled || !cloudReadMatchesTab(started, listedId)) {
           return;
         }
         if (!res.ok) return;
         const guestWallet = started.accountId
           ? guestWalletForAccountUpload(started.accountId)
           : null;
+        const bound = await bindSignedInWrite(started.accountId);
+        if (cancelled || !bound.ok) return;
         if (res.payload) {
           const local = loadResearchWallet();
           const withGuest = guestWallet ? mergeWallets(local, guestWallet) : local;
           const merged = mergeWallets(withGuest, res.payload as ResearchWallet);
           const saved = saveResearchWallet(merged);
           if (!saved.ok) return;
-          await saveResearchWalletCloudAction(merged);
-          if (cancelled || !accountFlightApplies(started) || !welcomeCloudListApplies(started.accountId)) {
+          await saveResearchWalletCloudAction(merged, bound.accountId);
+          if (cancelled || !accountFlightApplies(started)) {
             return;
           }
-          setWallet(merged);
+          claimImportedGuestWallet(bound.accountId);
+          setWallet(loadResearchWallet());
           trackMarketplaceEvent('wallet_restore', { source: 'cloud_merge' });
         } else {
           const local = loadResearchWallet();
@@ -118,9 +124,10 @@ export function ResearchWalletPanel() {
           ) {
             const saved = saveResearchWallet(merged);
             if (!saved.ok) return;
-            await saveResearchWalletCloudAction(merged);
+            await saveResearchWalletCloudAction(merged, bound.accountId);
             if (cancelled || !accountFlightApplies(started)) return;
-            setWallet(merged);
+            claimImportedGuestWallet(bound.accountId);
+            setWallet(loadResearchWallet());
           }
         }
       } finally {
@@ -144,8 +151,14 @@ export function ResearchWalletPanel() {
     }
     setSyncing(true);
     try {
+      const started = captureAccountFlight();
+      const bound = await bindSignedInWrite(started.accountId ?? user.id);
+      if (!bound.ok) {
+        toast.error(bound.error);
+        return;
+      }
       const local = loadResearchWallet();
-      const res = await saveResearchWalletCloudAction(local);
+      const res = await saveResearchWalletCloudAction(local, bound.accountId);
       if (!res.ok) {
         toast.error(res.error);
         return;
@@ -166,7 +179,8 @@ export function ResearchWalletPanel() {
     }
     clearResearchWalletLocal();
     if (user) {
-      await deleteResearchWalletCloudAction();
+      const bound = await bindSignedInWrite(user.id);
+      if (bound.ok) await deleteResearchWalletCloudAction(bound.accountId);
     }
     refresh();
     trackMarketplaceEvent('wallet_item_deleted', { scope: 'all' });
@@ -450,7 +464,9 @@ async function syncToCloudQuiet(
 ): Promise<void> {
   if (!user) return;
   try {
-    await saveResearchWalletCloudAction(loadResearchWallet());
+    const bound = await bindSignedInWrite(user.id);
+    if (!bound.ok) return;
+    await saveResearchWalletCloudAction(loadResearchWallet(), bound.accountId);
   } catch {
     // local remains source of truth
   }

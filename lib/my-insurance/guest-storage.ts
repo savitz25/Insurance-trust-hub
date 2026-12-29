@@ -7,6 +7,8 @@ import {
 import {
   readGuestItem,
   readPartitionedItem,
+  removeGuestItem,
+  writeGuestItem,
   writePartitionedItem,
 } from '@/lib/my-insurance/device-partition';
 import { ownerForNewPlan } from '@/lib/my-insurance/plan-owner';
@@ -52,6 +54,17 @@ export function removeGuestProvider(providerSlug: string): void {
   if (typeof window === 'undefined') return;
   const next = getGuestSavedProviders().filter((p) => p.providerSlug !== providerSlug);
   writePartitionedItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify(next));
+  try {
+    const raw = readGuestItem(GUEST_SAVED_PROVIDERS_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as GuestSavedProvider[];
+    if (!Array.isArray(parsed)) return;
+    const remain = parsed.filter((p) => p.providerSlug !== providerSlug);
+    if (remain.length === 0) removeGuestItem(GUEST_SAVED_PROVIDERS_KEY);
+    else writeGuestItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify(remain));
+  } catch {
+    /* guest shortlist stays as-is */
+  }
 }
 
 export function clearGuestSavedProviders(): void {

@@ -283,7 +283,7 @@ export function removePartitionedItem(base: string): void {
   }
 }
 
-/** Guest (base) key only. Signing in does not read or write this. */
+/** Guest (base) key only. Signing in does not read this for display. */
 export function readGuestItem(base: string): string | null {
   const storage = browserStorage();
   if (!storage) return null;
@@ -292,5 +292,24 @@ export function readGuestItem(base: string): string | null {
     return storage.getItem(base);
   } catch {
     return null;
+  }
+}
+
+/** Write the shared guest key, even while an account partition is active. */
+export function writeGuestItem(base: string, value: string): void {
+  const storage = browserStorage();
+  if (!storage) return;
+  migrateClassGDeviceData(storage);
+  storage.setItem(base, value);
+}
+
+export function removeGuestItem(base: string): void {
+  const storage = browserStorage();
+  if (!storage) return;
+  try {
+    migrateClassGDeviceData(storage);
+    storage.removeItem(base);
+  } catch {
+    // ignore
   }
 }

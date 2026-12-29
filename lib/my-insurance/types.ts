@@ -190,6 +190,8 @@ export type MyInsuranceReviewRow = {
 
 export type MyInsuranceDashboardData = {
   userId: string;
+  /** Session account the server actually read. Same value as userId when present. */
+  accountId?: string;
   savedProviders: SavedProviderRow[];
   drugBasket: DrugBasketWithItems | null;
   calculatorResults: SavedCalculatorResultRow[];

@@ -10,6 +10,7 @@ import {
   type WalletSavedPlan,
 } from '@/lib/my-insurance/research-wallet';
 import { saveResearchWalletCloudAction } from '@/actions/my-insurance';
+import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
 import { trackMarketplaceEvent } from '@/lib/marketplace/analytics';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -82,7 +83,8 @@ export function SaveResearchWalletButton(props: Props) {
 
       if (mi?.user) {
         const { loadResearchWallet } = await import('@/lib/my-insurance/research-wallet');
-        await saveResearchWalletCloudAction(loadResearchWallet());
+        const bound = await bindSignedInWrite(mi.user.id);
+        if (bound.ok) await saveResearchWalletCloudAction(loadResearchWallet(), bound.accountId);
       }
 
       setSaved(true);

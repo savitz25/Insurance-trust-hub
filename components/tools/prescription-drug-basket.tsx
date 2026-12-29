@@ -43,8 +43,9 @@ import type { DrugBasketItemRow } from '@/lib/my-insurance/types';
 import {
   accountFlightApplies,
   captureAccountFlight,
-  welcomeCloudListApplies,
+  cloudReadMatchesTab,
 } from '@/lib/my-insurance/account-upload';
+import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
 import { ownerForNewPlan } from '@/lib/my-insurance/plan-owner';
 import { toast } from 'sonner';
 
@@ -118,10 +119,10 @@ export function PrescriptionDrugBasket() {
       // Signed-in: preload account basket into the tool
       if (mi?.user && !mi.loading) {
         const res = await getDrugBasketAction();
+        const listedId = res.ok ? res.accountId : null;
         if (
           cancelled ||
-          !accountFlightApplies(started) ||
-          !welcomeCloudListApplies(started.accountId)
+          !cloudReadMatchesTab(started, listedId)
         ) {
           return;
         }
@@ -234,6 +235,7 @@ export function PrescriptionDrugBasket() {
         ...normalized,
         createdAt: now,
         updatedAt: now,
+        owner: ownerForNewPlan(),
       };
       setItems((prev) => [...prev, item]);
       setFeedback(`Added ${normalized.name} to your list`);
@@ -285,7 +287,12 @@ export function PrescriptionDrugBasket() {
         'Also delete the prescription basket saved in the My Insurance workspace?'
       );
       if (alsoCloud) {
-        const res = await deleteDrugBasketAction();
+        const bound = await bindSignedInWrite(mi.user.id);
+        if (!bound.ok) {
+          toast.error(bound.error);
+          return;
+        }
+        const res = await deleteDrugBasketAction(bound.accountId);
         if (res.ok) {
           clearLocalAccountDrugBasket();
           setLoadedFromAccount(false);

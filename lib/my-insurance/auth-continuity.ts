@@ -41,7 +41,7 @@ export function collectLocalProvidersForMerge(): GuestSavedProvider[] {
           providerSlug: p.providerSlug,
           providerName: p.providerName || p.providerSlug,
           savedAt: stamp || new Date().toISOString(),
-          owner: p.owner ?? state.owner,
+          owner: p.owner,
         });
         continue;
       }
@@ -51,7 +51,7 @@ export function collectLocalProvidersForMerge(): GuestSavedProvider[] {
           providerSlug: p.providerSlug,
           providerName: p.providerName || prev.providerName,
           savedAt: stamp,
-          owner: p.owner ?? prev.owner ?? state.owner,
+          owner: p.owner ?? prev.owner,
         });
       }
     }

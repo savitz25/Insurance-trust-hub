@@ -9,7 +9,9 @@ import {
   isOpaqueAccountId,
   readGuestItem,
   readPartitionedItem,
+  removeGuestItem,
   removePartitionedItem,
+  writeGuestItem,
   writePartitionedItem,
 } from '@/lib/my-insurance/device-partition';
 import { normalizePlanOwner, ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
@@ -32,6 +34,7 @@ export type WalletSavedPlan = {
   savedAt: string;
   source: string;
   notes?: string | null;
+  owner?: string;
 };
 
 export type WalletSavedDoctor = {
@@ -41,6 +44,7 @@ export type WalletSavedDoctor = {
   specialty?: string | null;
   marketZip?: string | null;
   savedAt: string;
+  owner?: string;
 };
 
 export type WalletSavedDrug = {
@@ -49,6 +53,7 @@ export type WalletSavedDrug = {
   name: string;
   strength?: string | null;
   savedAt: string;
+  owner?: string;
 };
 
 export type WalletPreferences = {
@@ -76,6 +81,7 @@ export type ResearchWallet = {
   drugs: WalletSavedDrug[];
   preferences: WalletPreferences;
   notes: string;
+  notesOwner?: string;
   owner?: string;
 };
 
@@ -93,7 +99,6 @@ function emptyWallet(): ResearchWallet {
     drugs: [],
     preferences: {},
     notes: '',
-    owner: ownerForNewPlan() ?? undefined,
   };
 }
 
@@ -118,6 +123,7 @@ function normalizeWallet(raw: unknown): ResearchWallet {
     preferences:
       o.preferences && typeof o.preferences === 'object' ? o.preferences : {},
     notes: typeof o.notes === 'string' ? o.notes.slice(0, MAX_NOTES) : '',
+    notesOwner: typeof o.notesOwner === 'string' ? o.notesOwner : undefined,
     owner: typeof o.owner === 'string' ? o.owner : undefined,
   };
 }
@@ -144,8 +150,17 @@ export function saveResearchWallet(
     if (staleAccountWrite(incoming)) {
       return { ok: false, error: 'Account research is not writable on this tab.' };
     }
-    const owner = isOpaqueAccountId(incoming) ? incoming : (ownerForNewPlan() ?? incoming);
+    // Blob-level guest labels are not stored. Items and notes keep their own owners.
+    const owner = isOpaqueAccountId(incoming) ? incoming : undefined;
     if (staleAccountWrite(owner)) {
+      return { ok: false, error: 'Account research is not writable on this tab.' };
+    }
+    const labelledItemsStale =
+      wallet.plans.some((row) => staleAccountWrite(row.owner)) ||
+      wallet.doctors.some((row) => staleAccountWrite(row.owner)) ||
+      wallet.drugs.some((row) => staleAccountWrite(row.owner)) ||
+      staleAccountWrite(wallet.notesOwner);
+    if (labelledItemsStale) {
       return { ok: false, error: 'Account research is not writable on this tab.' };
     }
     const next = normalizeWallet({ ...wallet, updatedAt: nowIso(), owner });
@@ -204,21 +219,119 @@ export function mergeWallets(
     notes: remoteNewer
       ? remote.notes || local.notes
       : local.notes || remote.notes,
+    notesOwner: remoteNewer
+      ? remote.notesOwner ?? local.notesOwner
+      : local.notesOwner ?? remote.notesOwner,
     owner: local.owner ?? remote.owner,
   };
 }
 
-/** Guest-labelled wallet on the shared device key. Unlabelled older wallets stay put. */
+function takeOwned<T extends { owner?: string }>(
+  rows: T[],
+  accountId: string,
+): { claimed: T[]; remain: T[] } {
+  const claimed: T[] = [];
+  const remain: T[] = [];
+  for (const row of rows) {
+    if (guestRowEligibleForAccountUpload({ owner: row.owner }, accountId)) {
+      claimed.push({ ...row, owner: accountId });
+    } else {
+      remain.push(row);
+    }
+  }
+  return { claimed, remain };
+}
+
+/** Guest-labelled wallet items and notes on the shared device key. Unlabelled stay put. */
 export function guestWalletForAccountUpload(accountId: string): ResearchWallet | null {
   if (!isBrowser()) return null;
   try {
     const raw = readGuestItem(RESEARCH_WALLET_KEY);
     if (!raw) return null;
     const wallet = normalizeWallet(JSON.parse(raw));
-    if (!guestRowEligibleForAccountUpload({ owner: wallet.owner }, accountId)) return null;
-    return wallet;
+    const plans = wallet.plans.filter((row) =>
+      guestRowEligibleForAccountUpload({ owner: row.owner }, accountId),
+    );
+    const doctors = wallet.doctors.filter((row) =>
+      guestRowEligibleForAccountUpload({ owner: row.owner }, accountId),
+    );
+    const drugs = wallet.drugs.filter((row) =>
+      guestRowEligibleForAccountUpload({ owner: row.owner }, accountId),
+    );
+    const notesEligible = guestRowEligibleForAccountUpload(
+      { owner: wallet.notesOwner },
+      accountId,
+    );
+    if (!plans.length && !doctors.length && !drugs.length && !notesEligible) return null;
+    return {
+      version: 1,
+      updatedAt: wallet.updatedAt,
+      plans,
+      doctors,
+      drugs,
+      preferences: {},
+      notes: notesEligible ? wallet.notes : '',
+      notesOwner: notesEligible ? wallet.notesOwner : undefined,
+    };
   } catch {
     return null;
+  }
+}
+
+/** Relabel imported guest wallet items as this account and move them into its partition. */
+export function claimImportedGuestWallet(accountId: string): void {
+  if (!isBrowser() || !isOpaqueAccountId(accountId)) return;
+  try {
+    const raw = readGuestItem(RESEARCH_WALLET_KEY);
+    if (!raw) return;
+    const wallet = normalizeWallet(JSON.parse(raw));
+    const plans = takeOwned(wallet.plans, accountId);
+    const doctors = takeOwned(wallet.doctors, accountId);
+    const drugs = takeOwned(wallet.drugs, accountId);
+    const notesEligible = guestRowEligibleForAccountUpload(
+      { owner: wallet.notesOwner },
+      accountId,
+    );
+    if (
+      !plans.claimed.length &&
+      !doctors.claimed.length &&
+      !drugs.claimed.length &&
+      !notesEligible
+    ) {
+      return;
+    }
+    const remain: ResearchWallet = {
+      ...wallet,
+      plans: plans.remain,
+      doctors: doctors.remain,
+      drugs: drugs.remain,
+      notes: notesEligible ? '' : wallet.notes,
+      notesOwner: notesEligible ? undefined : wallet.notesOwner,
+    };
+    const remainEmpty =
+      remain.plans.length === 0 &&
+      remain.doctors.length === 0 &&
+      remain.drugs.length === 0 &&
+      !remain.notes;
+    if (remainEmpty) removeGuestItem(RESEARCH_WALLET_KEY);
+    else writeGuestItem(RESEARCH_WALLET_KEY, JSON.stringify(remain));
+
+    const claimed: ResearchWallet = {
+      version: 1,
+      updatedAt: nowIso(),
+      plans: plans.claimed,
+      doctors: doctors.claimed,
+      drugs: drugs.claimed,
+      preferences: {},
+      notes: notesEligible ? wallet.notes : '',
+      notesOwner: notesEligible ? accountId : undefined,
+      owner: accountId,
+    };
+    const local = loadResearchWallet();
+    const merged = mergeWallets(local, claimed);
+    saveResearchWallet({ ...merged, owner: isOpaqueAccountId(local.owner) ? local.owner : accountId });
+  } catch {
+    /* guest wallet stays on the device */
   }
 }
 
@@ -226,8 +339,11 @@ export function upsertWalletPlan(
   plan: Omit<WalletSavedPlan, 'id' | 'savedAt'> & { id?: string; savedAt?: string }
 ): ResearchWallet {
   const w = loadResearchWallet();
+  const existing = w.plans.find(
+    (p) => p.planId === plan.planId && p.planYear === plan.planYear
+  );
   const row: WalletSavedPlan = {
-    id: plan.id || newId(),
+    id: plan.id || existing?.id || newId(),
     planId: plan.planId,
     planYear: plan.planYear,
     name: plan.name,
@@ -240,6 +356,7 @@ export function upsertWalletPlan(
     source: plan.source || 'plan_explorer',
     notes: plan.notes,
     savedAt: plan.savedAt || nowIso(),
+    owner: existing ? existing.owner : (plan.owner ?? ownerForNewPlan()),
   };
   const rest = w.plans.filter(
     (p) => !(p.planId === row.planId && p.planYear === row.planYear)
@@ -260,13 +377,16 @@ export function upsertWalletDoctor(
   doc: Omit<WalletSavedDoctor, 'id' | 'savedAt'> & { id?: string; savedAt?: string }
 ): ResearchWallet {
   const w = loadResearchWallet();
+  const npi = doc.npi.replace(/\D/g, '');
+  const existing = w.doctors.find((d) => d.npi === npi);
   const row: WalletSavedDoctor = {
-    id: doc.id || newId(),
-    npi: doc.npi.replace(/\D/g, ''),
+    id: doc.id || existing?.id || newId(),
+    npi,
     name: doc.name,
     specialty: doc.specialty,
     marketZip: doc.marketZip,
     savedAt: doc.savedAt || nowIso(),
+    owner: existing ? existing.owner : (doc.owner ?? ownerForNewPlan()),
   };
   if (row.npi.length !== 10) return w;
   const rest = w.doctors.filter((d) => d.npi !== row.npi);
@@ -286,12 +406,15 @@ export function upsertWalletDrug(
   drug: Omit<WalletSavedDrug, 'id' | 'savedAt'> & { id?: string; savedAt?: string }
 ): ResearchWallet {
   const w = loadResearchWallet();
+  const rxcui = drug.rxcui.replace(/\D/g, '');
+  const existing = w.drugs.find((d) => d.rxcui === rxcui);
   const row: WalletSavedDrug = {
-    id: drug.id || newId(),
-    rxcui: drug.rxcui.replace(/\D/g, ''),
+    id: drug.id || existing?.id || newId(),
+    rxcui,
     name: drug.name,
     strength: drug.strength,
     savedAt: drug.savedAt || nowIso(),
+    owner: existing ? existing.owner : (drug.owner ?? ownerForNewPlan()),
   };
   if (!row.rxcui) return w;
   const rest = w.drugs.filter((d) => d.rxcui !== row.rxcui);
@@ -321,7 +444,12 @@ export function updateWalletPreferences(
 
 export function updateWalletNotes(notes: string): ResearchWallet {
   const w = loadResearchWallet();
-  const next = { ...w, notes: notes.slice(0, MAX_NOTES) };
+  const creatingNotes = !w.notes && !w.notesOwner;
+  const next = {
+    ...w,
+    notes: notes.slice(0, MAX_NOTES),
+    notesOwner: creatingNotes ? ownerForNewPlan() : w.notesOwner,
+  };
   saveResearchWallet(next);
   return next;
 }

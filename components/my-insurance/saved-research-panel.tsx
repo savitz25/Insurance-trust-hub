@@ -24,6 +24,8 @@ import {
 } from '@/lib/my-insurance/storage';
 import type { ToolSnapshot } from '@/lib/my-insurance/plan-types';
 import { deleteCalculatorResultAction } from '@/actions/my-insurance';
+import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
+import { captureAccountFlight } from '@/lib/my-insurance/account-upload';
 import { extractMarketplaceResearch } from '@/lib/marketplace/research-snapshot';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
@@ -202,7 +204,12 @@ export function SavedResearchPanel({ cloudRows = [] }: Props) {
                     className="text-slate-600"
                     onClick={async () => {
                       if (row.cloudId) {
-                        const res = await deleteCalculatorResultAction(row.cloudId);
+                        const bound = await bindSignedInWrite(captureAccountFlight().accountId);
+                        if (!bound.ok) {
+                          toast.error(bound.error);
+                          return;
+                        }
+                        const res = await deleteCalculatorResultAction(row.cloudId, bound.accountId);
                         if (!res.ok) {
                           toast.error(res.error);
                           return;

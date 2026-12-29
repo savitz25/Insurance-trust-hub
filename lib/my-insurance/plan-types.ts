@@ -36,6 +36,8 @@ export type ToolSnapshot = {
   href: string;
   capturedAt: string;
   payload?: Record<string, unknown>;
+  /** Opaque account id or `guest`. Omitted on older unlabelled device rows. */
+  owner?: string;
 };
 
 /** Coverage research plan. Phase A uses one active plan; array shape ready for multi-plan. */

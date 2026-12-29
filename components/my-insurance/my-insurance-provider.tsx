@@ -7,6 +7,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -43,15 +44,20 @@ import { ACCOUNT_PLAN_RELEASE_COOKIE } from '@/lib/my-insurance/account-plan-rel
 import {
   accountFlightApplies,
   captureAccountFlight,
+  cloudReadMatchesTab,
+  normalizeCloudSlugList,
   welcomeCloudListApplies,
 } from '@/lib/my-insurance/account-upload';
+import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
 import { guestCalculatorSnapshotsForMerge } from '@/lib/my-insurance/storage';
+import { claimImportedGuestData } from '@/lib/my-insurance/guest-claim';
 import {
   deviceImportFingerprint,
   durableImportAttemptId,
   importAttemptCompleted,
   markImportAttemptCompleted,
 } from '@/lib/my-insurance/guest-import-plan';
+import { activeAccountPartition } from '@/lib/my-insurance/device-partition';
 import { toast } from 'sonner';
 
 type AuthContext = 'provider' | 'general';
@@ -89,19 +95,36 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
   const [authContext, setAuthContext] = useState<AuthContext>('general');
   const [redirectPath, setRedirectPath] = useState('/my-insurance');
   const [savedProviderSlugs, setSavedProviderSlugs] = useState<Set<string>>(new Set());
+  const cloudSlugsForAccountRef = useRef<{ accountId: string | null; slugs: string[] }>({
+    accountId: null,
+    slugs: [],
+  });
+
+  const rememberCloudSlugs = useCallback((accountId: string | null, slugs: string[]) => {
+    cloudSlugsForAccountRef.current = { accountId, slugs };
+  }, []);
 
   const refreshSaved = useCallback(async () => {
-    const cloud = user ? await listSavedProviderSlugsAction() : [];
+    const started = captureAccountFlight();
+    const cloud = user ? await listSavedProviderSlugsAction() : { accountId: null, slugs: [] };
+    const listed = normalizeCloudSlugList(cloud);
+    if (user && !cloudReadMatchesTab(started, listed.accountId ?? started.accountId)) {
+      return;
+    }
+    if (listed.accountId) rememberCloudSlugs(listed.accountId, listed.slugs);
     const local = localProviderSlugs();
-    setSavedProviderSlugs(unionSlugs(cloud, local));
-  }, [user]);
+    setSavedProviderSlugs(unionSlugs(listed.slugs, local));
+  }, [user, rememberCloudSlugs]);
 
   const executePending = useCallback(async () => {
     const pending = consumePendingSaveAction();
     if (!pending) return;
+    const started = captureAccountFlight();
+    const bound = await bindSignedInWrite(started.accountId);
+    if (!bound.ok) return;
 
     if (pending.type === 'provider') {
-      const res = await saveProviderAction(pending.payload);
+      const res = await saveProviderAction(pending.payload, bound.accountId);
       if (res.ok) {
         setSavedProviderSlugs((prev) => new Set(prev).add(pending.payload.providerSlug));
         toast.success(`${pending.payload.providerName} saved to My Insurance`);
@@ -115,7 +138,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
         title: pending.payload.title,
         snapshot: pending.payload.snapshot,
         sendEmail: true,
-      });
+      }, bound.accountId);
       if (res.ok) {
         toast.success('Saved to Insurance HQ', {
           description: 'Your plan research is in My Insurance',
@@ -125,7 +148,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
     }
 
     if (pending.type === 'research_session') {
-      const res = await saveResearchSessionAction(pending.payload, { sendEmail: true });
+      const res = await saveResearchSessionAction(pending.payload, { sendEmail: true }, bound.accountId);
       if (res.ok) {
         toast.success('Research session saved to Insurance HQ');
       } else toast.error(res.error);
@@ -137,7 +160,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
         items: pending.payload.items,
         basketName: pending.payload.basketName,
         sendEmail: true,
-      });
+      }, bound.accountId);
       if (res.ok) {
         const { saveLocalAccountDrugBasket } = await import(
           '@/lib/my-insurance/drug-basket-local'
@@ -241,9 +264,13 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       /* guest sessions stay on device */
     }
 
+    if (!stillThisAccount()) return;
+    claimImportedGuestData(started.accountId);
+
     try {
       const dash = await getMyInsuranceDashboardData();
-      if (!stillThisAccount()) return;
+      const listedId = dash?.accountId ?? dash?.userId;
+      if (!cloudReadMatchesTab(started, listedId)) return;
       const cloudRows = dash?.savedProviders ?? [];
       if (cloudRows.length > 0) {
         importedToLocal = importCloudProvidersIntoLocal(
@@ -271,16 +298,18 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       });
     }
 
-    const cloudSlugs = await listSavedProviderSlugsAction();
-    if (!stillThisAccount()) return;
-    setSavedProviderSlugs(unionSlugs(cloudSlugs, localProviderSlugs()));
+    const cloudSlugsRaw = await listSavedProviderSlugsAction();
+    const listed = normalizeCloudSlugList(cloudSlugsRaw);
+    if (!cloudReadMatchesTab(started, listed.accountId ?? started.accountId)) return;
+    rememberCloudSlugs(started.accountId, listed.slugs);
+    setSavedProviderSlugs(unionSlugs(listed.slugs, localProviderSlugs()));
 
     if (opts?.announce && (localList.length > 0 || importedToLocal > 0 || importedToCloud > 0)) {
       toast.success('Restored your saved agencies on this device.');
     }
 
     window.dispatchEvent(new CustomEvent('ith-my-insurance-store'));
-  }, []);
+  }, [rememberCloudSlugs]);
 
   useLayoutEffect(() => {
     armIdentityCheckIfUnchecked();
@@ -302,20 +331,29 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
         setLoading(false);
         return;
       }
-      void supabase.auth.getUser().then(({ data }) => {
-        if (!mounted) return;
-        if (readAccountEpoch() !== startedEpoch) return;
-        handleInsuranceAuthIdentity(data.user?.id ?? null);
-        setUser(data.user ?? null);
-        setLoading(false);
-        if (data.user) {
-          void ensureUserProfileAction();
-          void executePending();
-          if (opts?.importGuest) void syncAuthContinuity({ announce: false });
-        } else {
-          setSavedProviderSlugs(new Set(localProviderSlugs()));
-        }
-      });
+      void supabase.auth
+        .getUser()
+        .then(({ data }) => {
+          if (!mounted) return;
+          try {
+            if (readAccountEpoch() !== startedEpoch) return;
+            handleInsuranceAuthIdentity(data.user?.id ?? null);
+            setUser(data.user ?? null);
+            if (data.user) {
+              void ensureUserProfileAction();
+              void executePending();
+              if (opts?.importGuest) void syncAuthContinuity({ announce: false });
+            } else {
+              rememberCloudSlugs(null, []);
+              setSavedProviderSlugs(new Set(localProviderSlugs()));
+            }
+          } finally {
+            setLoading(false);
+          }
+        })
+        .catch(() => {
+          if (mounted) setLoading(false);
+        });
     };
 
     const onStorage = (event: StorageEvent) => {
@@ -354,7 +392,9 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       if (event === 'SIGNED_OUT') {
         handleInsuranceAuthIdentity(null);
         setUser(null);
+        rememberCloudSlugs(null, []);
         setSavedProviderSlugs(new Set(localProviderSlugs()));
+        setLoading(false);
         window.dispatchEvent(new CustomEvent('ith-my-insurance-store'));
         return;
       }
@@ -367,6 +407,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       setUser(nextUser);
       if (event === 'SIGNED_IN' && nextUser) {
         setAuthOpen(false);
+        setLoading(false);
         await ensureUserProfileAction();
         await executePending();
         await syncAuthContinuity({ announce: true });
@@ -374,7 +415,14 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
     });
 
     const onStore = () => {
-      setSavedProviderSlugs(new Set(localProviderSlugs()));
+      const account = activeAccountPartition();
+      const cached = cloudSlugsForAccountRef.current;
+      if (!account || cached.accountId !== account) {
+        rememberCloudSlugs(account, []);
+        setSavedProviderSlugs(new Set(localProviderSlugs()));
+        return;
+      }
+      setSavedProviderSlugs(unionSlugs(cached.slugs, localProviderSlugs()));
     };
     window.addEventListener('ith-my-insurance-store', onStore);
 
@@ -438,7 +486,9 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
         const supabase = createBrowserSupabaseClient();
         await supabase?.auth.signOut();
         setUser(null);
+        rememberCloudSlugs(null, []);
         setSavedProviderSlugs(new Set(localProviderSlugs()));
+        setLoading(false);
       },
     }),
     [
@@ -453,6 +503,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       requireAuth,
       refreshSaved,
       syncAuthContinuity,
+      rememberCloudSlugs,
     ]
   );
 

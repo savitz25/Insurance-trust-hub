@@ -41,6 +41,8 @@ import {
 import { dashboardDataChoice } from '@/lib/my-insurance/dashboard-viewer';
 import { clearAccountPartition } from '@/lib/my-insurance/device-partition';
 import { handleInsuranceAuthIdentity } from '@/lib/my-insurance/account-tab';
+import { captureAccountFlight, cloudReadMatchesTab } from '@/lib/my-insurance/account-upload';
+import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { GuestInsuranceHq } from '@/components/my-insurance/guest-insurance-hq';
@@ -334,7 +336,12 @@ function CloudComparisons({
                     size="sm"
                     variant="ghost"
                     onClick={async () => {
-                      const res = await deleteComparisonAction(c.id);
+                      const bound = await bindSignedInWrite(captureAccountFlight().accountId);
+                      if (!bound.ok) {
+                        toast.error(bound.error);
+                        return;
+                      }
+                      const res = await deleteComparisonAction(c.id, bound.accountId);
                       if (res.ok) {
                         toast.success('Comparison removed');
                         onRefresh();
@@ -399,7 +406,12 @@ function CloudReviews({
                   size="sm"
                   variant="ghost"
                   onClick={async () => {
-                    const res = await deleteMyReviewAction(r.id);
+                    const bound = await bindSignedInWrite(captureAccountFlight().accountId);
+                    if (!bound.ok) {
+                      toast.error(bound.error);
+                      return;
+                    }
+                    const res = await deleteMyReviewAction(r.id, bound.accountId);
                     if (res.ok) {
                       toast.success('Review removed');
                       onRefresh();
@@ -439,8 +451,10 @@ function CloudDrugBasket({
       }
       setLoadingBasket(true);
       try {
+        const started = captureAccountFlight();
         const res = await getDrugBasketAction();
         if (cancelled) return;
+        if (res.ok && !cloudReadMatchesTab(started, res.accountId)) return;
         if (res.ok && res.basket?.items?.length) {
           setBasket(res.basket);
           return;
@@ -556,7 +570,12 @@ function CloudDrugBasket({
                   ) {
                     return;
                   }
-                  const res = await deleteDrugBasketAction();
+                  const bound = await bindSignedInWrite(captureAccountFlight().accountId);
+                  if (!bound.ok) {
+                    toast.error(bound.error);
+                    return;
+                  }
+                  const res = await deleteDrugBasketAction(bound.accountId);
                   if (res.ok) {
                     clearLocalAccountDrugBasket();
                     setBasket(null);
@@ -596,11 +615,18 @@ function CloudDrugBasket({
                     size="sm"
                     variant="ghost"
                     onClick={async () => {
-                      const res = await removeDrugBasketItemAction(item.id);
+                      const bound = await bindSignedInWrite(captureAccountFlight().accountId);
+                      if (!bound.ok) {
+                        toast.error(bound.error);
+                        return;
+                      }
+                      const res = await removeDrugBasketItemAction(item.id, bound.accountId);
                       if (res.ok) {
                         toast.success('Removed');
                         const next = await getDrugBasketAction();
-                        if (next.ok) setBasket(next.basket);
+                        if (next.ok && (!next.accountId || next.accountId === bound.accountId)) {
+                          setBasket(next.basket);
+                        }
                         onRefresh();
                       } else toast.error(res.error);
                     }}

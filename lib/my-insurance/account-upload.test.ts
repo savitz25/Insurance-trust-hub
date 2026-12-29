@@ -4,7 +4,9 @@ import { handleInsuranceAuthIdentity } from './account-tab';
 import {
   accountFlightApplies,
   captureAccountFlight,
+  cloudReadMatchesTab,
   cloudWriteDecision,
+  normalizeCloudSlugList,
   uploadStopped,
   welcomeCloudListApplies,
 } from './account-upload';
@@ -84,4 +86,28 @@ test('in-flight work aborts after sign-out and after A-to-B', () => {
   assert.equal(uploadStopped(ACCOUNT_A, ACCOUNT_B), true);
   assert.notEqual(readAccountEpoch(), fromA.epoch);
   assert.ok(sessionStorage.getItem(ACCOUNT_EPOCH_KEY));
+});
+
+test('cloudReadMatchesTab drops a payload listed for a different account', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  const started = captureAccountFlight();
+  assert.equal(cloudReadMatchesTab(started, ACCOUNT_A), true);
+  assert.equal(cloudReadMatchesTab(started, ACCOUNT_B), false);
+  assert.equal(cloudReadMatchesTab(started, undefined), true);
+  handleInsuranceAuthIdentity(ACCOUNT_B);
+  assert.equal(cloudReadMatchesTab(started, ACCOUNT_A), false);
+});
+
+test('normalizeCloudSlugList accepts both array and object cloud lists', () => {
+  assert.deepEqual(normalizeCloudSlugList(['a', 'b']), { slugs: ['a', 'b'] });
+  assert.deepEqual(normalizeCloudSlugList({ accountId: ACCOUNT_A, slugs: ['a'] }), {
+    accountId: ACCOUNT_A,
+    slugs: ['a'],
+  });
+});
+
+test('cloudWriteDecision rejects a missing expected account id', () => {
+  assert.deepEqual(cloudWriteDecision(ACCOUNT_A, undefined), { ok: false, error: 'account_mismatch' });
+  assert.deepEqual(cloudWriteDecision(ACCOUNT_A, ''), { ok: false, error: 'account_mismatch' });
 });

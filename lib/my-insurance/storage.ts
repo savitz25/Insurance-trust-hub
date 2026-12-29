@@ -27,6 +27,7 @@ import {
   readGuestItem,
   readPartitionedItem,
   removePartitionedItem,
+  writeGuestItem,
   writePartitionedItem,
 } from '@/lib/my-insurance/device-partition';
 import { normalizePlanOwner, ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
@@ -47,7 +48,6 @@ function emptyState(): MyInsuranceState {
     activePlanId: null,
     plans: [],
     savedProviders: [],
-    owner: ownerForNewPlan() ?? undefined,
   };
 }
 
@@ -174,7 +174,7 @@ function syncLegacyShortlist(state: MyInsuranceState): void {
       providerSlug: p.providerSlug,
       providerName: p.providerName,
       savedAt: p.savedAt,
-      owner: p.owner ?? state.owner,
+      owner: p.owner,
     }));
   writePartitionedItem(
     GUEST_SAVED_PROVIDERS_KEY,
@@ -227,7 +227,8 @@ export function saveState(state: MyInsuranceState): { ok: true } | { ok: false; 
   if (staleAccountWrite(incoming)) {
     return { ok: false, error: 'Account research is not writable on this tab.' };
   }
-  const owner = isOpaqueAccountId(incoming) ? incoming : (ownerForNewPlan() ?? incoming);
+  // Blob-level guest labels are not stored. Each row keeps its own owner.
+  const owner = isOpaqueAccountId(incoming) ? incoming : undefined;
   if (staleAccountWrite(owner)) {
     return { ok: false, error: 'Account research is not writable on this tab.' };
   }
@@ -762,6 +763,32 @@ export function shortlistReplacing(
 
 export { SHORTLIST_CAP, getShortlisted, getResearching, getHistory, providersOnPlan } from '@/lib/my-insurance/shortlist-rules';
 
+function stripProviderFromGuestStore(providerSlug: string): void {
+  if (!isBrowser() || !activeAccountPartition()) return;
+  try {
+    for (const key of [MY_INSURANCE_STORE_KEY, MY_INSURANCE_STORE_KEY_LEGACY] as const) {
+      const raw = readGuestItem(key);
+      if (!raw) continue;
+      const parsed = normalizeState(JSON.parse(raw));
+      if (!parsed) continue;
+      const remain = parsed.savedProviders.filter((p) => p.providerSlug !== providerSlug);
+      if (remain.length === parsed.savedProviders.length) continue;
+      const remainIds = new Set(remain.map((p) => p.id));
+      const next: MyInsuranceState = {
+        ...parsed,
+        savedProviders: remain,
+        plans: parsed.plans.map((plan) => ({
+          ...plan,
+          savedProviderIds: plan.savedProviderIds.filter((id) => remainIds.has(id)),
+        })),
+      };
+      writeGuestItem(key, JSON.stringify(next));
+    }
+  } catch {
+    /* guest store stays as-is */
+  }
+}
+
 /** Spec name: removeSavedProvider */
 export function removeSavedProvider(providerSlug: string, planId?: string): void {
   const state = loadState();
@@ -773,16 +800,18 @@ export function removeSavedProvider(providerSlug: string, planId?: string): void
       p.providerSlug === providerSlug &&
       (!plan || p.planId === plan.id || plan.savedProviderIds.includes(p.id))
   );
-  if (toRemove.length === 0) return;
-  const removeIds = new Set(toRemove.map((p) => p.id));
-  state.savedProviders = state.savedProviders.filter((p) => !removeIds.has(p.id));
-  const ts = nowIso();
-  state.plans = state.plans.map((p) => ({
-    ...p,
-    savedProviderIds: p.savedProviderIds.filter((id) => !removeIds.has(id)),
-    updatedAt: ts,
-  }));
-  saveState(state);
+  if (toRemove.length > 0) {
+    const removeIds = new Set(toRemove.map((p) => p.id));
+    state.savedProviders = state.savedProviders.filter((p) => !removeIds.has(p.id));
+    const ts = nowIso();
+    state.plans = state.plans.map((p) => ({
+      ...p,
+      savedProviderIds: p.savedProviderIds.filter((id) => !removeIds.has(id)),
+      updatedAt: ts,
+    }));
+    saveState(state);
+  }
+  stripProviderFromGuestStore(providerSlug);
 }
 
 export function updateSavedProviderStatus(
@@ -924,6 +953,7 @@ export function addToolSnapshot(input: AddToolSnapshotInput): ToolSnapshot | nul
     href: input.href || '/tools',
     capturedAt: nowIso(),
     payload: input.payload,
+    owner: ownerForNewPlan(),
   };
   const existing = plan.toolSnapshots ?? [];
   // Replace same toolId snapshot to avoid unbounded growth
@@ -971,10 +1001,101 @@ export function guestCalculatorSnapshotsForMerge(): ToolSnapshot[] {
     if (!raw) return [];
     const parsed = normalizeState(JSON.parse(raw));
     if (!parsed) return [];
-    if (!guestRowEligibleForAccountUpload({ owner: parsed.owner }, accountId)) return [];
-    return parsed.plans.flatMap((plan) => plan.toolSnapshots ?? []);
+    return parsed.plans
+      .flatMap((plan) => plan.toolSnapshots ?? [])
+      .filter((snap) => guestRowEligibleForAccountUpload({ owner: snap.owner }, accountId));
   } catch {
     return [];
+  }
+}
+
+function splitOwnedRows<T extends { owner?: string }>(
+  rows: T[],
+  accountId: string,
+): { claimed: T[]; remain: T[] } {
+  const claimed: T[] = [];
+  const remain: T[] = [];
+  for (const row of rows) {
+    if (guestRowEligibleForAccountUpload({ owner: row.owner }, accountId)) {
+      claimed.push({ ...row, owner: accountId });
+    } else {
+      remain.push(row);
+    }
+  }
+  return { claimed, remain };
+}
+
+/** After a successful import, relabel guest rows as this account and leave unlabelled rows on the guest key. */
+export function claimImportedGuestStore(accountId: string): void {
+  if (!isBrowser() || !isOpaqueAccountId(accountId)) return;
+  try {
+    const raw =
+      readGuestItem(MY_INSURANCE_STORE_KEY) || readGuestItem(MY_INSURANCE_STORE_KEY_LEGACY);
+    if (!raw) return;
+    const parsed = normalizeState(JSON.parse(raw));
+    if (!parsed) return;
+
+    const providers = splitOwnedRows(parsed.savedProviders, accountId);
+    const remainPlans = parsed.plans.map((plan) => {
+      const snaps = splitOwnedRows(plan.toolSnapshots ?? [], accountId);
+      return { plan, remain: snaps.remain, claimed: snaps.claimed };
+    });
+    const claimedSnaps = remainPlans.flatMap((entry) => entry.claimed);
+    const remainState: MyInsuranceState = {
+      ...parsed,
+      savedProviders: providers.remain,
+      plans: remainPlans.map((entry) => ({
+        ...entry.plan,
+        toolSnapshots: entry.remain,
+        savedProviderIds: entry.plan.savedProviderIds.filter((id) =>
+          providers.remain.some((p) => p.id === id),
+        ),
+      })),
+      owner: parsed.owner === 'guest' ? undefined : parsed.owner,
+    };
+    writeGuestItem(MY_INSURANCE_STORE_KEY, JSON.stringify(remainState));
+    writeGuestItem(MY_INSURANCE_STORE_KEY_LEGACY, JSON.stringify(remainState));
+
+    if (providers.claimed.length === 0 && claimedSnaps.length === 0) return;
+
+    const accountState = loadState();
+    const existingSlugs = new Set(accountState.savedProviders.map((p) => p.providerSlug));
+    for (const row of providers.claimed) {
+      if (existingSlugs.has(row.providerSlug)) continue;
+      accountState.savedProviders = [{ ...row, owner: accountId }, ...accountState.savedProviders];
+      existingSlugs.add(row.providerSlug);
+      const plan =
+        accountState.plans.find((p) => p.id === accountState.activePlanId) ??
+        accountState.plans[0];
+      if (plan && !plan.savedProviderIds.includes(row.id)) {
+        plan.savedProviderIds = [row.id, ...plan.savedProviderIds];
+      }
+    }
+    if (claimedSnaps.length > 0) {
+      let plan =
+        accountState.plans.find((p) => p.id === accountState.activePlanId) ??
+        accountState.plans[0];
+      if (!plan) {
+        const created = createPlan({ label: 'My coverage research' });
+        Object.assign(accountState, loadState());
+        plan = accountState.plans.find((p) => p.id === created.id) ?? created;
+      }
+      const existing = plan.toolSnapshots ?? [];
+      const seen = new Set(existing.map((s) => `${s.toolId}::${s.title}`));
+      const nextSnaps = [...existing];
+      for (const snap of claimedSnaps) {
+        const key = `${snap.toolId}::${snap.title}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        nextSnaps.unshift({ ...snap, owner: accountId });
+      }
+      plan.toolSnapshots = nextSnaps.slice(0, 12);
+      accountState.plans = accountState.plans.map((p) => (p.id === plan!.id ? plan! : p));
+    }
+    accountState.savedProviders = accountState.savedProviders.slice(0, MAX_SAVED_PROVIDERS);
+    saveState({ ...accountState, owner: accountId });
+  } catch {
+    /* guest rows stay on the device */
   }
 }
 

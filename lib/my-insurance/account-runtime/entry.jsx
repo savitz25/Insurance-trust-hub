@@ -6,6 +6,11 @@ import { PrescriptionDrugBasket } from '@/components/tools/prescription-drug-bas
 import { ResearchWalletPanel } from '@/components/my-insurance/research-wallet-panel';
 import { SaveProviderButton } from '@/components/my-insurance/save-provider-button';
 import { SaveResearchSessionButton } from '@/components/my-insurance/save-research-session-button';
+import { Navbar } from '@/components/navbar';
+import * as W from '@/lib/my-insurance/research-wallet';
+import * as ST from '@/lib/my-insurance/storage';
+globalThis.__W = W;
+globalThis.__ST = ST;
 
 function Grab() {
   globalThis.__mi = useMyInsurance();
@@ -21,6 +26,8 @@ globalThis.__mount = (page, initial = null) => {
     rx: <PrescriptionDrugBasket />,
     wallet: <ResearchWalletPanel />,
     save: <SaveProviderButton providerSlug="x-agency" providerName="X Agency" />,
+    save2: <SaveProviderButton providerSlug="y-agency" providerName="Y Agency" />,
+    nav: <Navbar />,
     sess: (
       <SaveResearchSessionButton
         session={{ title: 'My session', source: 'profile', resumeHref: '/r' }}

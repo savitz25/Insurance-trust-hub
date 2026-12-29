@@ -7,6 +7,7 @@ import { BookmarkPlus, Check, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import { saveDrugBasketAction } from '@/actions/my-insurance';
+import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
 import {
   stashPendingSaveAction,
   stashPostLoginRedirect,
@@ -40,11 +41,16 @@ export function SaveDrugBasketButton({
   const saved = savedKey === snapshotKey;
 
   async function persistToAccount(list: DrugBasketItemInput[]) {
+    const bound = await bindSignedInWrite(mi?.user?.id ?? null);
+    if (!bound.ok) {
+      toast.error(bound.error || 'Could not save to My Insurance');
+      return false;
+    }
     const res = await saveDrugBasketAction({
       items: list,
       basketName,
       sendEmail: true,
-    });
+    }, bound.accountId);
     if (!res.ok) {
       toast.error(res.error || 'Could not save to My Insurance');
       return false;

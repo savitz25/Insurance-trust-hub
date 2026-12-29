@@ -24,8 +24,16 @@ import {
   importCloudProvidersIntoLocal,
 } from './auth-continuity';
 import { getBaseGuestSavedProviders, getGuestSavedProviders, saveGuestProvider } from './guest-storage';
-import { loadResearchWallet, saveResearchWallet } from './research-wallet';
-import { saveState } from './storage';
+import {
+  guestWalletForAccountUpload,
+  loadResearchWallet,
+  saveResearchWallet,
+  updateWalletNotes,
+  updateWalletPreferences,
+  upsertWalletDoctor,
+} from './research-wallet';
+import { addToolSnapshot, guestCalculatorSnapshotsForMerge, saveState, upsertSavedProvider } from './storage';
+import { claimImportedGuestData } from './guest-claim';
 import { MY_INSURANCE_STORE_KEY } from './constants';
 import {
   loadBasketFromStorage,
@@ -476,4 +484,183 @@ test('CLASS_G includes the prescription basket key', () => {
     (CLASS_G_STORAGE_KEYS as readonly string[]).includes(PRESCRIPTION_BASKET_STORAGE_KEY),
     true,
   );
+});
+
+test('saving while signed out does not relabel older unlabelled rows', () => {
+  installBrowser();
+  localStorage.setItem(
+    MY_INSURANCE_STORE_KEY,
+    JSON.stringify({
+      version: 2,
+      activePlanId: 'plan-1',
+      plans: [
+        {
+          id: 'plan-1',
+          label: 'Old',
+          protectFocus: [],
+          status: 'active',
+          createdAt: 't',
+          updatedAt: 't',
+          savedProviderIds: ['sp-old'],
+          toolSnapshots: [
+            {
+              id: 'snap-old',
+              toolId: 'aca_subsidy',
+              title: 'A calc',
+              summary: 's',
+              href: '/x',
+              capturedAt: 't',
+            },
+          ],
+        },
+      ],
+      savedProviders: [
+        {
+          id: 'sp-old',
+          planId: 'plan-1',
+          providerSlug: 'a-private',
+          providerName: 'A',
+          profilePath: '/providers/a-private',
+          status: 'researching',
+          savedAt: 't',
+          updatedAt: 't',
+        },
+      ],
+    }),
+  );
+  handleInsuranceAuthIdentity(null);
+  upsertSavedProvider({
+    providerSlug: 'x-agency',
+    providerName: 'X Agency',
+    status: 'researching',
+  });
+  addToolSnapshot({
+    toolId: 'cost_estimator',
+    title: 'New calc',
+    summary: 's',
+    href: '/y',
+  });
+  const raw = JSON.parse(localStorage.getItem(MY_INSURANCE_STORE_KEY) || '{}') as {
+    savedProviders: Array<{ providerSlug: string; owner?: string }>;
+    plans: Array<{ toolSnapshots?: Array<{ title: string; owner?: string }> }>;
+  };
+  const oldAgency = raw.savedProviders.find((p) => p.providerSlug === 'a-private');
+  const newAgency = raw.savedProviders.find((p) => p.providerSlug === 'x-agency');
+  const oldSnap = raw.plans.flatMap((p) => p.toolSnapshots ?? []).find((s) => s.title === 'A calc');
+  const newSnap = raw.plans.flatMap((p) => p.toolSnapshots ?? []).find((s) => s.title === 'New calc');
+  assert.equal(oldAgency?.owner, undefined);
+  assert.equal(newAgency?.owner, 'guest');
+  assert.equal(oldSnap?.owner, undefined);
+  assert.equal(newSnap?.owner, 'guest');
+  handleInsuranceAuthIdentity(ACCOUNT_B);
+  const upload = collectLocalProvidersForMerge();
+  assert.equal(upload.some((row) => row.providerSlug === 'a-private'), false);
+  assert.equal(upload.some((row) => row.providerSlug === 'x-agency'), true);
+  assert.equal(
+    guestCalculatorSnapshotsForMerge().some((row) => row.title === 'A calc'),
+    false,
+  );
+  assert.equal(
+    guestCalculatorSnapshotsForMerge().some((row) => row.title === 'New calc'),
+    true,
+  );
+});
+
+test('wallet labels each item and notes separately', () => {
+  installBrowser();
+  localStorage.setItem(
+    'ith:research-wallet:v1',
+    JSON.stringify({
+      version: 1,
+      updatedAt: 't',
+      plans: [],
+      doctors: [{ id: 'd', npi: '1234567890', name: 'Dr Private', savedAt: 't' }],
+      drugs: [],
+      preferences: {},
+      notes: 'A notes',
+    }),
+  );
+  handleInsuranceAuthIdentity(null);
+  updateWalletPreferences({ zip: '33101' });
+  const afterPrefs = JSON.parse(localStorage.getItem('ith:research-wallet:v1') || '{}') as {
+    doctors: Array<{ owner?: string }>;
+    notesOwner?: string;
+    notes: string;
+  };
+  assert.equal(afterPrefs.doctors[0]?.owner, undefined);
+  assert.equal(afterPrefs.notesOwner, undefined);
+  assert.equal(afterPrefs.notes, 'A notes');
+  upsertWalletDoctor({ npi: '1234567891', name: 'Dr Guest' });
+  updateWalletNotes('G notes');
+  handleInsuranceAuthIdentity(ACCOUNT_B);
+  const guest = guestWalletForAccountUpload(ACCOUNT_B);
+  assert.equal(guest?.doctors.some((d) => d.name === 'Dr Private'), false);
+  assert.equal(guest?.doctors.some((d) => d.name === 'Dr Guest'), true);
+  assert.equal(guest?.notes, '');
+  handleInsuranceAuthIdentity(null);
+  saveResearchWallet({
+    version: 1,
+    updatedAt: 't',
+    plans: [],
+    doctors: [],
+    drugs: [],
+    preferences: {},
+    notes: '',
+  });
+  updateWalletNotes('brand new notes');
+  handleInsuranceAuthIdentity(ACCOUNT_B);
+  const created = guestWalletForAccountUpload(ACCOUNT_B);
+  assert.equal(created?.notes, 'brand new notes');
+});
+
+test('opening a prescription list signed out does not relabel older rows', () => {
+  installBrowser();
+  localStorage.setItem(
+    PRESCRIPTION_BASKET_STORAGE_KEY,
+    JSON.stringify([
+      {
+        id: 'm1',
+        name: 'Zzqmed',
+        strength: '500 mg',
+        form: 'Tablet',
+        dosage: '1 daily',
+        createdAt: 't',
+        updatedAt: 't',
+      },
+    ]),
+  );
+  handleInsuranceAuthIdentity(null);
+  const loaded = loadBasketFromStorage();
+  saveBasketToStorage(loaded);
+  const raw = localStorage.getItem(PRESCRIPTION_BASKET_STORAGE_KEY) || '';
+  assert.equal(raw.includes('"owner":"guest"'), false);
+  assert.equal(loadBasketFromStorage()[0]?.owner, undefined);
+});
+
+test('guest data imported into A is claimed so B cannot import it', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  upsertSavedProvider({
+    providerSlug: 'x-agency',
+    providerName: 'X Agency',
+    status: 'researching',
+  });
+  upsertWalletDoctor({ npi: '1234567890', name: 'Dr Private' });
+  updateWalletNotes('G notes');
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestData(ACCOUNT_A);
+  assert.equal(
+    (localStorage.getItem('ith-my-insurance-saved-providers-v1') || '').includes('x-agency'),
+    false,
+  );
+  assert.equal(
+    (localStorage.getItem(storageKeyFor('ith-my-insurance-saved-providers-v1', ACCOUNT_A)) || '').includes(
+      'x-agency',
+    ),
+    true,
+  );
+  handleInsuranceAuthIdentity(ACCOUNT_B);
+  const upload = collectLocalProvidersForMerge();
+  assert.equal(upload.some((row) => row.providerSlug === 'x-agency'), false);
+  assert.equal(guestWalletForAccountUpload(ACCOUNT_B), null);
 });

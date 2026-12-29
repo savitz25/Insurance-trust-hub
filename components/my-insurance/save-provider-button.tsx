@@ -7,6 +7,7 @@ import {
   removeProviderAction,
   saveProviderAction,
 } from '@/actions/my-insurance';
+import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
 import { prepareInsuranceParentHandoffAction } from '@/actions/insurance-parent-handoff';
 import {
   getActivePlan,
@@ -261,9 +262,14 @@ export function SaveProviderButton({
       let cloudFailed = false;
       if (mi?.user) {
         if (!mi.isProviderSaved(providerSlug)) {
-          const cloud = await saveProviderAction({ providerSlug, providerName });
-          mi.markProviderSaved(providerSlug);
-          cloudFailed = !cloud.ok;
+          const bound = await bindSignedInWrite(mi.user.id);
+          if (!bound.ok) {
+            cloudFailed = true;
+          } else {
+            const cloud = await saveProviderAction({ providerSlug, providerName }, bound.accountId);
+            mi.markProviderSaved(providerSlug);
+            cloudFailed = !cloud.ok;
+          }
         }
       } else {
         stashPendingSaveAction({
@@ -291,7 +297,8 @@ export function SaveProviderButton({
       setBusy(true);
       try {
         if (mi?.user) {
-          await removeProviderAction(providerSlug);
+          const bound = await bindSignedInWrite(mi.user.id);
+          if (bound.ok) await removeProviderAction(providerSlug, bound.accountId);
           mi.unmarkProviderSaved(providerSlug);
         }
         removeProviderFromPlan(providerSlug);

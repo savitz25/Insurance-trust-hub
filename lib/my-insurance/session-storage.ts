@@ -2,12 +2,18 @@ import type { ResearchSessionInput, ResearchSessionRow } from '@/lib/my-insuranc
 import { GUEST_RESEARCH_SESSIONS_KEY } from '@/lib/my-insurance/constants';
 import {
   activeAccountPartition,
+  isOpaqueAccountId,
   readGuestItem,
   readPartitionedItem,
+  removeGuestItem,
+  writeGuestItem,
   writePartitionedItem,
 } from '@/lib/my-insurance/device-partition';
 import { ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
-import { filterGuestRowsForAccountUpload } from '@/lib/my-insurance/local-merge';
+import {
+  filterGuestRowsForAccountUpload,
+  guestRowEligibleForAccountUpload,
+} from '@/lib/my-insurance/local-merge';
 
 function readAll(): ResearchSessionRow[] {
   if (typeof window === 'undefined') return [];
@@ -107,4 +113,35 @@ export function guestSessionsForMerge(): ResearchSessionInput[] {
       note,
     })
   );
+}
+
+export function claimImportedGuestSessions(accountId: string): void {
+  if (typeof window === 'undefined' || !isOpaqueAccountId(accountId)) return;
+  try {
+    const guest = listBaseGuestResearchSessions();
+    const claimed = guest.filter((row) =>
+      guestRowEligibleForAccountUpload(
+        { owner: row.owner ?? row.user_id },
+        accountId,
+      ),
+    );
+    const remain = guest.filter(
+      (row) =>
+        !guestRowEligibleForAccountUpload(
+          { owner: row.owner ?? row.user_id },
+          accountId,
+        ),
+    );
+    if (remain.length === 0) removeGuestItem(GUEST_RESEARCH_SESSIONS_KEY);
+    else writeGuestItem(GUEST_RESEARCH_SESSIONS_KEY, JSON.stringify(remain));
+    if (claimed.length === 0) return;
+    const current = readAll();
+    const byHref = new Map(current.map((row) => [row.resumeHref, row]));
+    for (const row of claimed) {
+      byHref.set(row.resumeHref, { ...row, owner: accountId, user_id: accountId });
+    }
+    writeAll([...byHref.values()]);
+  } catch {
+    /* guest sessions stay on the device */
+  }
 }
