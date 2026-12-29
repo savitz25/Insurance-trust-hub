@@ -74,6 +74,8 @@ export type SavedProvider = {
   updatedAt: string;
   /** @deprecated prefer savedAt — kept for older local blobs */
   createdAt?: string;
+  /** Opaque account id or `guest`. Omitted when the sign-in check has not finished. */
+  owner?: string;
 };
 
 /** Root guest blob (localStorage). Phase D: multi-plan library via activePlanId. */
@@ -85,6 +87,8 @@ export type MyInsuranceState = {
   plans: CoveragePlan[];
   /** Strongly associated via planId / plan.savedProviderIds */
   savedProviders: SavedProvider[];
+  /** Opaque account id, `guest`, or omitted when the sign-in check has not finished. */
+  owner?: string;
 };
 
 /** @deprecated use MyInsuranceState */

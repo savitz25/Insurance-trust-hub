@@ -5,13 +5,15 @@
  * See docs/MY-INSURANCE-AUTH-CONTINUITY.md and docs/MY-INSURANCE-PHASE-D.md
  */
 import type { GuestSavedProvider } from '@/lib/my-insurance/types';
-import { getGuestSavedProviders } from '@/lib/my-insurance/guest-storage';
+import { getBaseGuestSavedProviders, getGuestSavedProviders } from '@/lib/my-insurance/guest-storage';
 import {
   ensureActivePlan,
   getActivePlan,
   loadMyInsuranceStore,
   upsertSavedProvider,
 } from '@/lib/my-insurance/storage';
+import { activeAccountPartition } from '@/lib/my-insurance/device-partition';
+import { filterGuestRowsForAccountUpload } from '@/lib/my-insurance/local-merge';
 
 function planSlugKey(planId: string | null | undefined, slug: string): string {
   return `${planId || '_'}::${slug}`;
@@ -60,6 +62,17 @@ export function collectLocalProvidersForMerge(): GuestSavedProvider[] {
     if (!bySlug.has(g.providerSlug)) {
       bySlug.set(g.providerSlug, g);
     }
+  }
+
+  const accountId = activeAccountPartition();
+  if (accountId) {
+    for (const g of getBaseGuestSavedProviders()) {
+      if (!g?.providerSlug) continue;
+      if (!bySlug.has(g.providerSlug)) {
+        bySlug.set(g.providerSlug, { ...g, owner: g.owner ?? 'guest' });
+      }
+    }
+    return filterGuestRowsForAccountUpload(Array.from(bySlug.values()), accountId);
   }
 
   return Array.from(bySlug.values());

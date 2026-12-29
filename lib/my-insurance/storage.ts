@@ -22,6 +22,14 @@ import {
 } from '@/lib/my-insurance/constants';
 import type { GuestSavedProvider } from '@/lib/my-insurance/types';
 import {
+  activeAccountPartition,
+  readGuestItem,
+  readPartitionedItem,
+  removePartitionedItem,
+  writePartitionedItem,
+} from '@/lib/my-insurance/device-partition';
+import { ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
+import {
   gateShortlistAdd,
   getShortlisted,
   providersOnPlan,
@@ -37,6 +45,7 @@ function emptyState(): MyInsuranceState {
     activePlanId: null,
     plans: [],
     savedProviders: [],
+    owner: ownerForNewPlan() ?? undefined,
   };
 }
 
@@ -139,6 +148,7 @@ function normalizeState(raw: unknown): MyInsuranceState | null {
     activePlanId,
     plans,
     savedProviders: savedProviders.slice(0, MAX_SAVED_PROVIDERS),
+    owner: typeof parsed.owner === 'string' ? parsed.owner : undefined,
   };
 }
 
@@ -163,7 +173,7 @@ function syncLegacyShortlist(state: MyInsuranceState): void {
       providerName: p.providerName,
       savedAt: p.savedAt,
     }));
-  localStorage.setItem(
+  writePartitionedItem(
     GUEST_SAVED_PROVIDERS_KEY,
     JSON.stringify(legacy.slice(0, MAX_SAVED_PROVIDERS))
   );
@@ -185,13 +195,20 @@ export function loadState(): MyInsuranceState {
   if (!isBrowser()) return emptyState();
   try {
     const raw =
-      localStorage.getItem(MY_INSURANCE_STORE_KEY) ||
-      localStorage.getItem(MY_INSURANCE_STORE_KEY_LEGACY);
-    if (!raw) return migrateFromLegacyGuestProviders();
+      readPartitionedItem(MY_INSURANCE_STORE_KEY) ||
+      (activeAccountPartition() ? null : readGuestItem(MY_INSURANCE_STORE_KEY_LEGACY));
+    if (!raw) {
+      if (activeAccountPartition()) return emptyState();
+      return migrateFromLegacyGuestProviders();
+    }
     const parsed = normalizeState(JSON.parse(raw));
-    if (!parsed) return migrateFromLegacyGuestProviders();
-    // Promote legacy key → canonical
-    if (!localStorage.getItem(MY_INSURANCE_STORE_KEY)) {
+    if (!parsed) {
+      if (activeAccountPartition()) return emptyState();
+      return migrateFromLegacyGuestProviders();
+    }
+    if (staleAccountWrite(parsed.owner)) return emptyState();
+    // Promote legacy key → canonical on the guest partition only
+    if (!activeAccountPartition() && !readPartitionedItem(MY_INSURANCE_STORE_KEY)) {
       saveState(parsed);
     }
     return parsed;
@@ -203,6 +220,8 @@ export function loadState(): MyInsuranceState {
 /** Spec name: saveState — fails soft on quota/private mode (no throw). */
 export function saveState(state: MyInsuranceState): { ok: true } | { ok: false; error: string } {
   if (!isBrowser()) return { ok: false, error: 'Not available on server' };
+  const owner = ownerForNewPlan() ?? state.owner;
+  if (staleAccountWrite(owner)) return { ok: false, error: 'Account research is not writable on this tab.' };
   const next: MyInsuranceState = {
     version: 2,
     activePlanId: state.activePlanId,
@@ -211,13 +230,14 @@ export function saveState(state: MyInsuranceState): { ok: true } | { ok: false; 
       .map(normalizeProvider)
       .filter((p) => p.providerSlug)
       .slice(0, MAX_SAVED_PROVIDERS),
+    owner,
   };
   try {
     const json = JSON.stringify(next);
-    localStorage.setItem(MY_INSURANCE_STORE_KEY, json);
-    // Keep previous key written for one release
+    writePartitionedItem(MY_INSURANCE_STORE_KEY, json);
+    // Keep previous key written for one release on the same partition
     try {
-      localStorage.setItem(MY_INSURANCE_STORE_KEY_LEGACY, json);
+      writePartitionedItem(MY_INSURANCE_STORE_KEY_LEGACY, json);
     } catch {
       /* legacy key optional */
     }
@@ -246,7 +266,7 @@ export function saveState(state: MyInsuranceState): { ok: true } | { ok: false; 
 function migrateFromLegacyGuestProviders(): MyInsuranceState {
   if (!isBrowser()) return emptyState();
   try {
-    const raw = localStorage.getItem(GUEST_SAVED_PROVIDERS_KEY);
+    const raw = readGuestItem(GUEST_SAVED_PROVIDERS_KEY);
     if (!raw) return emptyState();
     const legacy = JSON.parse(raw) as GuestSavedProvider[];
     if (!Array.isArray(legacy) || legacy.length === 0) return emptyState();
@@ -691,6 +711,7 @@ export function upsertSavedProvider(
     state: input.state,
     savedAt: ts,
     updatedAt: ts,
+    owner: ownerForNewPlan(),
   };
   state.savedProviders = [saved, ...state.savedProviders].slice(0, MAX_SAVED_PROVIDERS);
   plan.savedProviderIds = [saved.id, ...plan.savedProviderIds.filter((id) => id !== saved.id)];
@@ -934,8 +955,14 @@ export function getToolSnapshots(planId?: string): ToolSnapshot[] {
 
 export function clearAllGuestPlans(): void {
   if (!isBrowser()) return;
-  localStorage.removeItem(MY_INSURANCE_STORE_KEY);
-  localStorage.removeItem(MY_INSURANCE_STORE_KEY_LEGACY);
-  localStorage.removeItem(GUEST_SAVED_PROVIDERS_KEY);
+  if (activeAccountPartition()) {
+    removePartitionedItem(MY_INSURANCE_STORE_KEY);
+    removePartitionedItem(MY_INSURANCE_STORE_KEY_LEGACY);
+    removePartitionedItem(GUEST_SAVED_PROVIDERS_KEY);
+  } else {
+    localStorage.removeItem(MY_INSURANCE_STORE_KEY);
+    localStorage.removeItem(MY_INSURANCE_STORE_KEY_LEGACY);
+    localStorage.removeItem(GUEST_SAVED_PROVIDERS_KEY);
+  }
   dispatchChange();
 }

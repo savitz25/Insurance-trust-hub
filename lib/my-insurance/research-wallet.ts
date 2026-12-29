@@ -5,6 +5,12 @@
  */
 
 import { newId, nowIso } from '@/lib/my-insurance/plan-types';
+import {
+  readPartitionedItem,
+  removePartitionedItem,
+  writePartitionedItem,
+} from '@/lib/my-insurance/device-partition';
+import { ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
 
 export const RESEARCH_WALLET_KEY = 'ith:research-wallet:v1';
 export const RESEARCH_WALLET_EVENT = 'ith-research-wallet';
@@ -67,6 +73,7 @@ export type ResearchWallet = {
   drugs: WalletSavedDrug[];
   preferences: WalletPreferences;
   notes: string;
+  owner?: string;
 };
 
 const MAX_PLANS = 40;
@@ -83,6 +90,7 @@ function emptyWallet(): ResearchWallet {
     drugs: [],
     preferences: {},
     notes: '',
+    owner: ownerForNewPlan() ?? undefined,
   };
 }
 
@@ -107,15 +115,18 @@ function normalizeWallet(raw: unknown): ResearchWallet {
     preferences:
       o.preferences && typeof o.preferences === 'object' ? o.preferences : {},
     notes: typeof o.notes === 'string' ? o.notes.slice(0, MAX_NOTES) : '',
+    owner: typeof o.owner === 'string' ? o.owner : undefined,
   };
 }
 
 export function loadResearchWallet(): ResearchWallet {
   if (!isBrowser()) return emptyWallet();
   try {
-    const raw = localStorage.getItem(RESEARCH_WALLET_KEY);
+    const raw = readPartitionedItem(RESEARCH_WALLET_KEY);
     if (!raw) return emptyWallet();
-    return normalizeWallet(JSON.parse(raw));
+    const wallet = normalizeWallet(JSON.parse(raw));
+    if (staleAccountWrite(wallet.owner)) return emptyWallet();
+    return wallet;
   } catch {
     return emptyWallet();
   }
@@ -126,8 +137,10 @@ export function saveResearchWallet(
 ): { ok: true } | { ok: false; error: string } {
   if (!isBrowser()) return { ok: false, error: 'Not in browser' };
   try {
-    const next = normalizeWallet({ ...wallet, updatedAt: nowIso() });
-    localStorage.setItem(RESEARCH_WALLET_KEY, JSON.stringify(next));
+    const owner = ownerForNewPlan() ?? wallet.owner;
+    if (staleAccountWrite(owner)) return { ok: false, error: 'Account research is not writable on this tab.' };
+    const next = normalizeWallet({ ...wallet, updatedAt: nowIso(), owner });
+    writePartitionedItem(RESEARCH_WALLET_KEY, JSON.stringify(next));
     dispatchChange();
     return { ok: true };
   } catch {
@@ -137,7 +150,7 @@ export function saveResearchWallet(
 
 export function clearResearchWalletLocal(): void {
   if (!isBrowser()) return;
-  localStorage.removeItem(RESEARCH_WALLET_KEY);
+  removePartitionedItem(RESEARCH_WALLET_KEY);
   dispatchChange();
 }
 

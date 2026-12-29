@@ -131,8 +131,10 @@ export async function mergeGuestProvidersAction(
     const supabase = await insuranceDb();
     await ensureUserProfile(await createClient(), user);
 
+    const { filterGuestRowsForAccountUpload } = await import('@/lib/my-insurance/local-merge');
+    const eligible = filterGuestRowsForAccountUpload(guests, user.id);
     let merged = 0;
-    for (const g of guests) {
+    for (const g of eligible) {
       const { error } = await supabase.from('saved_providers').upsert(
         {
           user_id: user.id,
@@ -929,6 +931,7 @@ export async function getMyInsuranceDashboardData(): Promise<MyInsuranceDashboar
   );
 
   return {
+    userId: user.id,
     savedProviders,
     drugBasket,
     calculatorResults: (calcRes.data ?? []).map(
@@ -1123,6 +1126,8 @@ export async function deleteMyReviewAction(
 export async function signOutAction(): Promise<void> {
   const supabase = await createClient();
   await supabase.auth.signOut();
+  const { markAccountPlanRelease } = await import('@/lib/my-insurance/account-plan-release.server');
+  await markAccountPlanRelease();
   revalidatePath(MY_INSURANCE_PATH);
 }
 

@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -31,6 +32,14 @@ import {
   snapshotLocalPlans,
 } from '@/lib/my-insurance/auth-continuity';
 import { consumePendingSaveAction } from '@/lib/my-insurance/guest-storage';
+import {
+  applyExternalAuthStorageEvent,
+  applyServerAccountPlanRelease,
+  handleInsuranceAuthIdentity,
+  markIdentityCheckPending,
+} from '@/lib/my-insurance/account-tab';
+import { armIdentityCheckIfUnchecked } from '@/lib/my-insurance/plan-owner';
+import { ACCOUNT_PLAN_RELEASE_COOKIE } from '@/lib/my-insurance/account-plan-release-cookie';
 import { toast } from 'sonner';
 
 type AuthContext = 'provider' | 'general';
@@ -236,35 +245,83 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
     window.dispatchEvent(new CustomEvent('ith-my-insurance-store'));
   }, []);
 
+  useLayoutEffect(() => {
+    armIdentityCheckIfUnchecked();
+  }, []);
+
   useEffect(() => {
     const supabase = createBrowserSupabaseClient();
-    if (!supabase) {
-      // Still seed badge from local guest store
-      setSavedProviderSlugs(new Set(localProviderSlugs()));
-      setLoading(false);
-      return;
-    }
-
     let mounted = true;
 
-    supabase.auth.getUser().then(({ data }) => {
-      if (!mounted) return;
-      setUser(data.user ?? null);
-      setLoading(false);
-      if (data.user) {
-        void ensureUserProfileAction();
-        void executePending();
-        // Session restore: merge quietly (no toast spam on every page load)
-        void syncAuthContinuity({ announce: false });
-      } else {
+    const recheckSignedInAccount = () => {
+      markIdentityCheckPending();
+      applyServerAccountPlanRelease(document.cookie, () => {
+        document.cookie = `${ACCOUNT_PLAN_RELEASE_COOKIE}=; Path=/; Max-Age=0`;
+      });
+      if (!supabase) {
+        handleInsuranceAuthIdentity(null);
+        setSavedProviderSlugs(new Set(localProviderSlugs()));
+        setLoading(false);
+        return;
+      }
+      void supabase.auth.getUser().then(({ data }) => {
+        if (!mounted) return;
+        handleInsuranceAuthIdentity(data.user?.id ?? null);
+        setUser(data.user ?? null);
+        setLoading(false);
+        if (data.user) {
+          void ensureUserProfileAction();
+          void executePending();
+          void syncAuthContinuity({ announce: false });
+        } else {
+          setSavedProviderSlugs(new Set(localProviderSlugs()));
+        }
+      });
+    };
+
+    const onStorage = (event: StorageEvent) => {
+      if (applyExternalAuthStorageEvent(event.key, event.newValue)) {
+        setUser(null);
         setSavedProviderSlugs(new Set(localProviderSlugs()));
       }
-    });
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') recheckSignedInAccount();
+    };
+
+    recheckSignedInAccount();
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', recheckSignedInAccount);
+    window.addEventListener('pageshow', recheckSignedInAccount);
+    document.addEventListener('visibilitychange', onVisible);
+
+    if (!supabase) {
+      return () => {
+        mounted = false;
+        window.removeEventListener('storage', onStorage);
+        window.removeEventListener('focus', recheckSignedInAccount);
+        window.removeEventListener('pageshow', recheckSignedInAccount);
+        document.removeEventListener('visibilitychange', onVisible);
+      };
+    }
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, session) => {
       const nextUser = session?.user ?? null;
+      if (event === 'SIGNED_OUT') {
+        handleInsuranceAuthIdentity(null);
+        setUser(null);
+        setSavedProviderSlugs(new Set(localProviderSlugs()));
+        window.dispatchEvent(new CustomEvent('ith-my-insurance-store'));
+        return;
+      }
+      if (
+        nextUser &&
+        (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'TOKEN_REFRESHED')
+      ) {
+        handleInsuranceAuthIdentity(nextUser.id);
+      }
       setUser(nextUser);
       if (event === 'SIGNED_IN' && nextUser) {
         setAuthOpen(false);
@@ -272,14 +329,8 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
         await executePending();
         await syncAuthContinuity({ announce: true });
       }
-      if (event === 'SIGNED_OUT') {
-        // Keep localStorage intact — only drop cloud-only view state
-        setSavedProviderSlugs(new Set(localProviderSlugs()));
-        window.dispatchEvent(new CustomEvent('ith-my-insurance-store'));
-      }
     });
 
-    // Keep slug set in sync when guest store mutates
     const onStore = () => {
       setSavedProviderSlugs((prev) => {
         const local = localProviderSlugs();
@@ -292,6 +343,10 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       mounted = false;
       subscription.unsubscribe();
       window.removeEventListener('ith-my-insurance-store', onStore);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', recheckSignedInAccount);
+      window.removeEventListener('pageshow', recheckSignedInAccount);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [executePending, syncAuthContinuity]);
 
@@ -340,10 +395,10 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       refreshSaved,
       syncAuthContinuity,
       signOutLocal: async () => {
+        handleInsuranceAuthIdentity(null);
         const supabase = createBrowserSupabaseClient();
         await supabase?.auth.signOut();
         setUser(null);
-        // Never clear ith:my-insurance:v1 or compare tray
         setSavedProviderSlugs(new Set(localProviderSlugs()));
       },
     }),

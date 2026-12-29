@@ -147,6 +147,9 @@ export type GuestSavedProvider = {
   providerSlug: string;
   providerName: string;
   savedAt: string;
+  owner?: string;
+  userId?: string;
+  cloudId?: string;
 };
 
 export type ComparisonItemRow = {
@@ -184,6 +187,7 @@ export type MyInsuranceReviewRow = {
 };
 
 export type MyInsuranceDashboardData = {
+  userId: string;
   savedProviders: SavedProviderRow[];
   drugBasket: DrugBasketWithItems | null;
   calculatorResults: SavedCalculatorResultRow[];

@@ -4,11 +4,30 @@ import {
   PENDING_SAVE_ACTION_KEY,
   POST_LOGIN_REDIRECT_KEY,
 } from '@/lib/my-insurance/constants';
+import {
+  readGuestItem,
+  readPartitionedItem,
+  writePartitionedItem,
+} from '@/lib/my-insurance/device-partition';
+import { ownerForNewPlan } from '@/lib/my-insurance/plan-owner';
 
 export function getGuestSavedProviders(): GuestSavedProvider[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = localStorage.getItem(GUEST_SAVED_PROVIDERS_KEY);
+    const raw = readPartitionedItem(GUEST_SAVED_PROVIDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as GuestSavedProvider[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Visible guest-base rows. Used so sign-in does not claim the shared device list. */
+export function getBaseGuestSavedProviders(): GuestSavedProvider[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = readGuestItem(GUEST_SAVED_PROVIDERS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as GuestSavedProvider[];
     return Array.isArray(parsed) ? parsed : [];
@@ -24,19 +43,20 @@ export function saveGuestProvider(providerSlug: string, providerName: string): v
     providerSlug,
     providerName,
     savedAt: new Date().toISOString(),
+    owner: ownerForNewPlan(),
   });
-  localStorage.setItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify(existing.slice(0, 50)));
+  writePartitionedItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify(existing.slice(0, 50)));
 }
 
 export function removeGuestProvider(providerSlug: string): void {
   if (typeof window === 'undefined') return;
   const next = getGuestSavedProviders().filter((p) => p.providerSlug !== providerSlug);
-  localStorage.setItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify(next));
+  writePartitionedItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify(next));
 }
 
 export function clearGuestSavedProviders(): void {
   if (typeof window === 'undefined') return;
-  localStorage.removeItem(GUEST_SAVED_PROVIDERS_KEY);
+  writePartitionedItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify([]));
 }
 
 export function stashPendingSaveAction(action: PendingSaveAction): void {
