@@ -24,19 +24,37 @@ function parseGuestShortlist(raw: string | null): GuestSavedProvider[] {
   }
 }
 
+const SHORTLIST_DEVICE_CAP = 50;
+
 function claimImportedGuestShortlist(accountId: string): void {
   const guest = parseGuestShortlist(readGuestItem(GUEST_SAVED_PROVIDERS_KEY));
   const claimed = guest
     .filter((row) => guestRowEligibleForAccountUpload(row, accountId))
     .map((row) => ({ ...row, owner: accountId }));
-  const remain = guest.filter((row) => !guestRowEligibleForAccountUpload(row, accountId));
-  if (remain.length === 0) removeGuestItem(GUEST_SAVED_PROVIDERS_KEY);
-  else writeGuestItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify(remain));
   if (claimed.length === 0) return;
+
   const current = getGuestSavedProviders();
   const bySlug = new Map(current.map((row) => [row.providerSlug, row]));
-  for (const row of claimed) bySlug.set(row.providerSlug, row);
-  writePartitionedItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify([...bySlug.values()].slice(0, 50)));
+  for (const row of claimed) {
+    if (bySlug.has(row.providerSlug)) {
+      bySlug.set(row.providerSlug, row);
+      continue;
+    }
+    if (bySlug.size < SHORTLIST_DEVICE_CAP) bySlug.set(row.providerSlug, row);
+  }
+  writePartitionedItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify([...bySlug.values()]));
+
+  const confirmed = new Set(getGuestSavedProviders().map((row) => row.providerSlug));
+  const remain = guest
+    .filter((row) => {
+      if (!guestRowEligibleForAccountUpload(row, accountId)) return true;
+      return !confirmed.has(row.providerSlug);
+    })
+    .map((row) =>
+      guestRowEligibleForAccountUpload(row, accountId) ? { ...row, owner: accountId } : row,
+    );
+  if (remain.length === 0) removeGuestItem(GUEST_SAVED_PROVIDERS_KEY);
+  else writeGuestItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify(remain));
 }
 
 /**

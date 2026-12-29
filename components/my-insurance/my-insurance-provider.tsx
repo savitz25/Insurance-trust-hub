@@ -32,7 +32,11 @@ import {
   localProviderSlugs,
   snapshotLocalPlans,
 } from '@/lib/my-insurance/auth-continuity';
-import { consumePendingSaveAction } from '@/lib/my-insurance/guest-storage';
+import {
+  consumePendingSaveAction,
+  peekPendingSaveAction,
+  stashPendingSaveAction,
+} from '@/lib/my-insurance/guest-storage';
 import {
   applyExternalAuthStorageEvent,
   applyServerAccountPlanRelease,
@@ -48,7 +52,7 @@ import {
   normalizeCloudSlugList,
   welcomeCloudListApplies,
 } from '@/lib/my-insurance/account-upload';
-import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
+import { bindSignedInWrite, bindStillApplies } from '@/lib/my-insurance/account-write-bind';
 import { guestCalculatorSnapshotsForMerge } from '@/lib/my-insurance/storage';
 import { claimImportedGuestData } from '@/lib/my-insurance/guest-claim';
 import {
@@ -108,7 +112,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
     const started = captureAccountFlight();
     const cloud = user ? await listSavedProviderSlugsAction() : { accountId: null, slugs: [] };
     const listed = normalizeCloudSlugList(cloud);
-    if (user && !cloudReadMatchesTab(started, listed.accountId ?? started.accountId)) {
+    if (user && !cloudReadMatchesTab(started, listed.accountId)) {
       return;
     }
     if (listed.accountId) rememberCloudSlugs(listed.accountId, listed.slugs);
@@ -116,77 +120,88 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
     setSavedProviderSlugs(unionSlugs(listed.slugs, local));
   }, [user, rememberCloudSlugs]);
 
+  const pendingInFlightRef = useRef(false);
+
   const executePending = useCallback(async () => {
-    const pending = consumePendingSaveAction();
+    if (pendingInFlightRef.current) return;
+    const pending = peekPendingSaveAction();
     if (!pending) return;
-    const started = captureAccountFlight();
-    const bound = await bindSignedInWrite(started.accountId);
-    if (!bound.ok) return;
+    const firstAccount = pending.boundAccountId ?? captureAccountFlight().accountId;
+    if (!firstAccount) return;
+    if (!pending.boundAccountId) {
+      stashPendingSaveAction({ ...pending, boundAccountId: firstAccount });
+    }
+    pendingInFlightRef.current = true;
+    try {
+      const started = captureAccountFlight();
+      const bound = await bindSignedInWrite(firstAccount);
+      if (!bindStillApplies(started, bound) || bound.accountId !== firstAccount) return;
 
-    if (pending.type === 'provider') {
-      const res = await saveProviderAction(pending.payload, bound.accountId);
-      if (res.ok) {
-        setSavedProviderSlugs((prev) => new Set(prev).add(pending.payload.providerSlug));
-        toast.success(`${pending.payload.providerName} saved to My Insurance`);
+      if (pending.type === 'provider') {
+        const res = await saveProviderAction(pending.payload, bound.accountId);
+        if (res.ok) {
+          consumePendingSaveAction();
+          setSavedProviderSlugs((prev) => new Set(prev).add(pending.payload.providerSlug));
+          toast.success(`${pending.payload.providerName} saved to My Insurance`);
+        }
+        return;
       }
-      return;
-    }
 
-    if (pending.type === 'calculator') {
-      const res = await saveCalculatorResultAction({
-        calculatorId: pending.payload.calculatorId,
-        title: pending.payload.title,
-        snapshot: pending.payload.snapshot,
-        sendEmail: true,
-      }, bound.accountId);
-      if (res.ok) {
-        toast.success('Saved to Insurance HQ', {
-          description: 'Your plan research is in My Insurance',
-        });
-      } else toast.error(res.error);
-      return;
-    }
+      if (pending.type === 'calculator') {
+        const res = await saveCalculatorResultAction({
+          calculatorId: pending.payload.calculatorId,
+          title: pending.payload.title,
+          snapshot: pending.payload.snapshot,
+          sendEmail: true,
+        }, bound.accountId);
+        if (res.ok) {
+          consumePendingSaveAction();
+          toast.success('Saved to Insurance HQ', {
+            description: 'Your plan research is in My Insurance',
+          });
+        } else toast.error(res.error);
+        return;
+      }
 
-    if (pending.type === 'research_session') {
-      const res = await saveResearchSessionAction(pending.payload, { sendEmail: true }, bound.accountId);
-      if (res.ok) {
-        toast.success('Research session saved to Insurance HQ');
-      } else toast.error(res.error);
-      return;
-    }
+      if (pending.type === 'research_session') {
+        const res = await saveResearchSessionAction(pending.payload, { sendEmail: true }, bound.accountId);
+        if (res.ok) {
+          consumePendingSaveAction();
+          toast.success('Research session saved to Insurance HQ');
+        } else toast.error(res.error);
+        return;
+      }
 
-    if (pending.type === 'drug_basket') {
-      const res = await saveDrugBasketAction({
-        items: pending.payload.items,
-        basketName: pending.payload.basketName,
-        sendEmail: true,
-      }, bound.accountId);
-      if (res.ok) {
-        const { saveLocalAccountDrugBasket } = await import(
-          '@/lib/my-insurance/drug-basket-local'
-        );
-        const client = createBrowserSupabaseClient();
-        const uid = client
-          ? (await client.auth.getUser()).data.user?.id
-          : null;
-        if (uid) {
+      if (pending.type === 'drug_basket') {
+        const res = await saveDrugBasketAction({
+          items: pending.payload.items,
+          basketName: pending.payload.basketName,
+          sendEmail: true,
+        }, bound.accountId);
+        if (res.ok) {
+          consumePendingSaveAction();
+          const { saveLocalAccountDrugBasket } = await import(
+            '@/lib/my-insurance/drug-basket-local'
+          );
           saveLocalAccountDrugBasket({
-            userId: uid,
+            userId: bound.accountId,
             basketName: pending.payload.basketName || 'My prescriptions',
             items: pending.payload.items,
             updatedAt: new Date().toISOString(),
             basketId: res.basketId,
           });
+          toast.success('Prescription list saved to My Insurance', {
+            description: `${pending.payload.items.length} medication${
+              pending.payload.items.length === 1 ? '' : 's'
+            } saved in the My Insurance workspace`,
+          });
+          window.dispatchEvent(new CustomEvent('ith-my-insurance-drug-basket'));
+        } else {
+          toast.error(res.error);
         }
-        toast.success('Prescription list saved to My Insurance', {
-          description: `${pending.payload.items.length} medication${
-            pending.payload.items.length === 1 ? '' : 's'
-          } saved in the My Insurance workspace`,
-        });
-        window.dispatchEvent(new CustomEvent('ith-my-insurance-drug-basket'));
-      } else {
-        toast.error(res.error);
       }
+    } finally {
+      pendingInFlightRef.current = false;
     }
   }, []);
 
@@ -269,7 +284,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
 
     try {
       const dash = await getMyInsuranceDashboardData();
-      const listedId = dash?.accountId ?? dash?.userId;
+      const listedId = dash?.accountId;
       if (!cloudReadMatchesTab(started, listedId)) return;
       const cloudRows = dash?.savedProviders ?? [];
       if (cloudRows.length > 0) {
@@ -300,7 +315,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
 
     const cloudSlugsRaw = await listSavedProviderSlugsAction();
     const listed = normalizeCloudSlugList(cloudSlugsRaw);
-    if (!cloudReadMatchesTab(started, listed.accountId ?? started.accountId)) return;
+    if (!cloudReadMatchesTab(started, listed.accountId)) return;
     rememberCloudSlugs(started.accountId, listed.slugs);
     setSavedProviderSlugs(unionSlugs(listed.slugs, localProviderSlugs()));
 
@@ -340,7 +355,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
             handleInsuranceAuthIdentity(data.user?.id ?? null);
             setUser(data.user ?? null);
             if (data.user) {
-              void ensureUserProfileAction();
+              void ensureUserProfileAction(data.user.id);
               void executePending();
               if (opts?.importGuest) void syncAuthContinuity({ announce: false });
             } else {
@@ -387,7 +402,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       const nextUser = session?.user ?? null;
       if (event === 'SIGNED_OUT') {
         handleInsuranceAuthIdentity(null);
@@ -408,9 +423,15 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       if (event === 'SIGNED_IN' && nextUser) {
         setAuthOpen(false);
         setLoading(false);
-        await ensureUserProfileAction();
-        await executePending();
-        await syncAuthContinuity({ announce: true });
+        const signedInId = nextUser.id;
+        window.setTimeout(() => {
+          if (!mounted) return;
+          void (async () => {
+            await ensureUserProfileAction(signedInId);
+            await executePending();
+            await syncAuthContinuity({ announce: true });
+          })();
+        }, 0);
       }
     });
 

@@ -8,15 +8,25 @@ import { markAccountPlanRelease } from '@/lib/my-insurance/account-plan-release.
 import { countFromResult } from '@/lib/my-insurance/account-activity';
 import { assertCallerId, callerOwnedRows, firstExportReadError } from '@/lib/my-insurance/account-data';
 import { MY_INSURANCE_PATH } from '@/lib/my-insurance/constants';
+import { cloudWriteDecision } from '@/lib/my-insurance/account-upload';
+
+function bindAccountAction(
+  userId: string,
+  expectedAccountId?: string | null,
+): { ok: true } | { ok: false; error: string } {
+  return cloudWriteDecision(userId, expectedAccountId);
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function insuranceDb(): Promise<any> {
   return (await createClient()) as any;
 }
 
-export async function exportAccountDataAction() {
+export async function exportAccountDataAction(expectedAccountId?: string | null) {
   const user = await requireAuthenticatedUser();
   const userId = assertCallerId(user.id);
+  const bound = bindAccountAction(userId, expectedAccountId);
+  if (!bound.ok) throw new Error(bound.error);
   const supabase = await insuranceDb();
 
   const [
@@ -100,9 +110,11 @@ export async function exportAccountDataAction() {
   };
 }
 
-export async function deleteAccountAction() {
+export async function deleteAccountAction(expectedAccountId?: string | null) {
   const user = await requireAuthenticatedUser();
   const userId = assertCallerId(user.id);
+  const bound = bindAccountAction(userId, expectedAccountId);
+  if (!bound.ok) throw new Error(bound.error);
   let admin;
   try {
     admin = createAdminClient() as unknown as {
@@ -154,9 +166,13 @@ export async function deleteAccountAction() {
   return { deleted: true };
 }
 
-export async function getInsuranceAccountCountsAction() {
+export async function getInsuranceAccountCountsAction(
+  expectedAccountId?: string | null,
+) {
   const user = await requireAuthenticatedUser();
   const userId = assertCallerId(user.id);
+  const bound = bindAccountAction(userId, expectedAccountId);
+  if (!bound.ok) throw new Error(bound.error);
   const supabase = await insuranceDb();
 
   const [providers, baskets, calculators, comparisons, sessions, wallets, reviews] = await Promise.all([

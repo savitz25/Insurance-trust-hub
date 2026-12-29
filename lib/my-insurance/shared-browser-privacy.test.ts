@@ -25,6 +25,8 @@ import {
 } from './auth-continuity';
 import { getBaseGuestSavedProviders, getGuestSavedProviders, saveGuestProvider } from './guest-storage';
 import {
+  appendGuestWalletNotes,
+  claimImportedGuestWallet,
   guestWalletForAccountUpload,
   loadResearchWallet,
   saveResearchWallet,
@@ -32,7 +34,14 @@ import {
   updateWalletPreferences,
   upsertWalletDoctor,
 } from './research-wallet';
-import { addToolSnapshot, guestCalculatorSnapshotsForMerge, saveState, upsertSavedProvider } from './storage';
+import {
+  addToolSnapshot,
+  guestCalculatorSnapshotsForMerge,
+  loadState,
+  removeSavedProvider,
+  saveState,
+  upsertSavedProvider,
+} from './storage';
 import { claimImportedGuestData } from './guest-claim';
 import { MY_INSURANCE_STORE_KEY } from './constants';
 import {
@@ -663,4 +672,169 @@ test('guest data imported into A is claimed so B cannot import it', () => {
   const upload = collectLocalProvidersForMerge();
   assert.equal(upload.some((row) => row.providerSlug === 'x-agency'), false);
   assert.equal(guestWalletForAccountUpload(ACCOUNT_B), null);
+});
+
+test('claim writes the account copy before removing guest rows and keeps leftovers labelled', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  const guestProviders = [];
+  for (let i = 0; i < 60; i += 1) {
+    guestProviders.push({
+      providerSlug: `g-${i}`,
+      providerName: `G ${i}`,
+      savedAt: 't',
+      owner: 'guest',
+    });
+  }
+  localStorage.setItem('ith-my-insurance-saved-providers-v1', JSON.stringify(guestProviders));
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  writePartitionedItem(
+    'ith-my-insurance-saved-providers-v1',
+    JSON.stringify(
+      Array.from({ length: 50 }, (_, i) => ({
+        providerSlug: `a-${i}`,
+        providerName: `A ${i}`,
+        savedAt: 't',
+        owner: ACCOUNT_A,
+      })),
+    ),
+  );
+  claimImportedGuestData(ACCOUNT_A);
+  const accountRows = JSON.parse(
+    localStorage.getItem(storageKeyFor('ith-my-insurance-saved-providers-v1', ACCOUNT_A)) || '[]',
+  );
+  assert.equal(accountRows.some((row: { providerSlug: string }) => row.providerSlug.startsWith('a-')), true);
+  assert.equal(accountRows.length <= 50, true);
+  const guestRemain = JSON.parse(localStorage.getItem('ith-my-insurance-saved-providers-v1') || '[]');
+  assert.equal(guestRemain.length > 0, true);
+  assert.equal(
+    guestRemain.every((row: { owner?: string }) => row.owner === ACCOUNT_A),
+    true,
+  );
+  handleInsuranceAuthIdentity(ACCOUNT_B);
+  assert.equal(
+    collectLocalProvidersForMerge().some((row) => row.providerSlug.startsWith('g-')),
+    false,
+  );
+});
+
+test('wallet claim appends guest notes to account notes without stamping now', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  saveResearchWallet(
+    {
+      version: 1,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      plans: [],
+      doctors: [],
+      drugs: [],
+      preferences: {},
+      notes: 'A cloud notes',
+      notesOwner: ACCOUNT_A,
+      owner: ACCOUNT_A,
+    },
+    { preserveUpdatedAt: true },
+  );
+  handleInsuranceAuthIdentity(null);
+  localStorage.setItem(
+    'ith:research-wallet:v1',
+    JSON.stringify({
+      version: 1,
+      updatedAt: '2026-06-01T00:00:00.000Z',
+      plans: [],
+      doctors: [],
+      drugs: [],
+      preferences: {},
+      notes: 'guest note',
+      notesOwner: 'guest',
+    }),
+  );
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestWallet(ACCOUNT_A);
+  const wallet = loadResearchWallet();
+  assert.equal(wallet.notes.includes('A cloud notes'), true);
+  assert.equal(wallet.notes.includes('guest note'), true);
+  assert.equal(wallet.updatedAt, '2026-01-01T00:00:00.000Z');
+  assert.equal(appendGuestWalletNotes('A', 'B'), 'A\nB');
+});
+
+test('claim createPlan keeps providers that were just claimed', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  localStorage.setItem(
+    MY_INSURANCE_STORE_KEY,
+    JSON.stringify({
+      version: 2,
+      activePlanId: null,
+      plans: [],
+      savedProviders: [
+        {
+          id: 'p1',
+          providerSlug: 'claimed-ag',
+          providerName: 'Claimed',
+          status: 'researching',
+          createdAt: 't',
+          updatedAt: 't',
+          owner: 'guest',
+        },
+      ],
+      owner: 'guest',
+    }),
+  );
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestData(ACCOUNT_A);
+  const state = loadState();
+  assert.equal(state.savedProviders.some((p) => p.providerSlug === 'claimed-ag'), true);
+  assert.equal(state.plans.length > 0, true);
+});
+
+test('failed upload retries calculator snapshots from the account partition', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  addToolSnapshot({ toolId: 'aca_subsidy', title: 'Retry calc', summary: 's', href: '/x' });
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestData(ACCOUNT_A);
+  assert.equal(
+    guestCalculatorSnapshotsForMerge().some((row) => row.title === 'Retry calc'),
+    true,
+  );
+});
+
+test('signed-in unsave does not strip guest or unlabelled device rows', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  localStorage.setItem(
+    MY_INSURANCE_STORE_KEY,
+    JSON.stringify({
+      version: 2,
+      activePlanId: 'plan-g',
+      plans: [{ id: 'plan-g', label: 'G', status: 'active', createdAt: 't', updatedAt: 't', savedProviderIds: ['g1'] }],
+      savedProviders: [
+        {
+          id: 'g1',
+          providerSlug: 'x-agency',
+          providerName: 'X Agency',
+          status: 'researching',
+          createdAt: 't',
+          updatedAt: 't',
+        },
+      ],
+    }),
+  );
+  localStorage.setItem(
+    'ith-my-insurance-saved-providers-v1',
+    JSON.stringify([{ providerSlug: 'x-agency', providerName: 'X Agency', savedAt: 't' }]),
+  );
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  upsertSavedProvider({
+    providerSlug: 'x-agency',
+    providerName: 'X Agency',
+    status: 'researching',
+  });
+  removeSavedProvider('x-agency');
+  assert.equal((localStorage.getItem(MY_INSURANCE_STORE_KEY) || '').includes('x-agency'), true);
+  assert.equal(
+    (localStorage.getItem('ith-my-insurance-saved-providers-v1') || '').includes('x-agency'),
+    true,
+  );
 });

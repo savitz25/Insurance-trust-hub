@@ -11,7 +11,7 @@ import {
   removeGuestResearchSession,
 } from '@/lib/my-insurance/session-storage';
 import { deleteResearchSessionAction } from '@/actions/my-insurance';
-import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
+import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
 import { captureAccountFlight } from '@/lib/my-insurance/account-upload';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import { toast } from 'sonner';
@@ -79,7 +79,7 @@ export function ResearchSessionsPanel({
                     if (row.id.startsWith('guest-')) {
                       removeGuestResearchSession(row.id);
                     } else {
-                      const bound = await bindSignedInWrite(captureAccountFlight().accountId);
+                      const bound = await bindSignedInWriteForFlight(captureAccountFlight());
                       if (!bound.ok) {
                         toast.error(bound.error);
                         return;

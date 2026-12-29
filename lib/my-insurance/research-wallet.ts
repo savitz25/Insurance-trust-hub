@@ -90,6 +90,17 @@ const MAX_DOCTORS = 20;
 const MAX_DRUGS = 30;
 const MAX_NOTES = 2000;
 
+/** Keep both notes when guest and account differ. Guest is appended. */
+export function appendGuestWalletNotes(accountNotes: string, guestNotes: string): string {
+  const account = accountNotes || '';
+  const guest = guestNotes || '';
+  if (!guest) return account;
+  if (!account) return guest;
+  if (account === guest || account.includes(guest)) return account;
+  const joined = `${account}\n${guest}`;
+  return joined.slice(0, MAX_NOTES);
+}
+
 function emptyWallet(): ResearchWallet {
   return {
     version: 1,
@@ -142,7 +153,8 @@ export function loadResearchWallet(): ResearchWallet {
 }
 
 export function saveResearchWallet(
-  wallet: ResearchWallet
+  wallet: ResearchWallet,
+  opts?: { preserveUpdatedAt?: boolean },
 ): { ok: true } | { ok: false; error: string } {
   if (!isBrowser()) return { ok: false, error: 'Not in browser' };
   try {
@@ -163,7 +175,11 @@ export function saveResearchWallet(
     if (labelledItemsStale) {
       return { ok: false, error: 'Account research is not writable on this tab.' };
     }
-    const next = normalizeWallet({ ...wallet, updatedAt: nowIso(), owner });
+    const next = normalizeWallet({
+      ...wallet,
+      updatedAt: opts?.preserveUpdatedAt && wallet.updatedAt ? wallet.updatedAt : nowIso(),
+      owner,
+    });
     writePartitionedItem(RESEARCH_WALLET_KEY, JSON.stringify(next));
     dispatchChange();
     return { ok: true };
@@ -278,6 +294,28 @@ export function guestWalletForAccountUpload(accountId: string): ResearchWallet |
   }
 }
 
+function takeFitting<T>(
+  existing: T[],
+  claimed: T[],
+  identity: (row: T) => string,
+  cap: number,
+): { next: T[]; leftover: T[] } {
+  const next = [...existing];
+  const seen = new Set(existing.map(identity));
+  const leftover: T[] = [];
+  for (const row of claimed) {
+    const key = identity(row);
+    if (seen.has(key)) continue;
+    if (next.length >= cap) {
+      leftover.push(row);
+      continue;
+    }
+    seen.add(key);
+    next.push(row);
+  }
+  return { next, leftover };
+}
+
 /** Relabel imported guest wallet items as this account and move them into its partition. */
 export function claimImportedGuestWallet(accountId: string): void {
   if (!isBrowser() || !isOpaqueAccountId(accountId)) return;
@@ -300,13 +338,67 @@ export function claimImportedGuestWallet(accountId: string): void {
     ) {
       return;
     }
+
+    const local = loadResearchWallet();
+    const nextPlans = takeFitting(local.plans, plans.claimed, (p) => `${p.planYear}:${p.planId}`, MAX_PLANS);
+    const nextDoctors = takeFitting(local.doctors, doctors.claimed, (d) => d.npi, MAX_DOCTORS);
+    const nextDrugs = takeFitting(local.drugs, drugs.claimed, (d) => d.rxcui, MAX_DRUGS);
+    const nextNotes = notesEligible
+      ? appendGuestWalletNotes(local.notes, wallet.notes)
+      : local.notes;
+    const saved = saveResearchWallet(
+      {
+        version: 1,
+        updatedAt: local.updatedAt || wallet.updatedAt,
+        plans: nextPlans.next,
+        doctors: nextDoctors.next,
+        drugs: nextDrugs.next,
+        preferences: local.preferences,
+        notes: nextNotes,
+        notesOwner: nextNotes ? (local.notesOwner ?? accountId) : local.notesOwner,
+        owner: isOpaqueAccountId(local.owner) ? local.owner : accountId,
+      },
+      { preserveUpdatedAt: true },
+    );
+    if (!saved.ok) return;
+
+    const confirmed = loadResearchWallet();
+    const confirmedPlanKeys = new Set(confirmed.plans.map((p) => `${p.planYear}:${p.planId}`));
+    const confirmedDoctors = new Set(confirmed.doctors.map((d) => d.npi));
+    const confirmedDrugs = new Set(confirmed.drugs.map((d) => d.rxcui));
+    const notesStored =
+      !notesEligible ||
+      !wallet.notes ||
+      confirmed.notes === wallet.notes ||
+      confirmed.notes.includes(wallet.notes);
+
     const remain: ResearchWallet = {
       ...wallet,
-      plans: plans.remain,
-      doctors: doctors.remain,
-      drugs: drugs.remain,
-      notes: notesEligible ? '' : wallet.notes,
-      notesOwner: notesEligible ? undefined : wallet.notesOwner,
+      updatedAt: wallet.updatedAt,
+      plans: [
+        ...plans.remain,
+        ...plans.claimed
+          .filter((p) => !confirmedPlanKeys.has(`${p.planYear}:${p.planId}`))
+          .map((p) => ({ ...p, owner: accountId })),
+      ],
+      doctors: [
+        ...doctors.remain,
+        ...doctors.claimed
+          .filter((d) => !confirmedDoctors.has(d.npi))
+          .map((d) => ({ ...d, owner: accountId })),
+      ],
+      drugs: [
+        ...drugs.remain,
+        ...drugs.claimed
+          .filter((d) => !confirmedDrugs.has(d.rxcui))
+          .map((d) => ({ ...d, owner: accountId })),
+      ],
+      notes: notesStored ? (notesEligible ? '' : wallet.notes) : wallet.notes,
+      notesOwner: notesStored
+        ? notesEligible
+          ? undefined
+          : wallet.notesOwner
+        : accountId,
     };
     const remainEmpty =
       remain.plans.length === 0 &&
@@ -315,21 +407,6 @@ export function claimImportedGuestWallet(accountId: string): void {
       !remain.notes;
     if (remainEmpty) removeGuestItem(RESEARCH_WALLET_KEY);
     else writeGuestItem(RESEARCH_WALLET_KEY, JSON.stringify(remain));
-
-    const claimed: ResearchWallet = {
-      version: 1,
-      updatedAt: nowIso(),
-      plans: plans.claimed,
-      doctors: doctors.claimed,
-      drugs: drugs.claimed,
-      preferences: {},
-      notes: notesEligible ? wallet.notes : '',
-      notesOwner: notesEligible ? accountId : undefined,
-      owner: accountId,
-    };
-    const local = loadResearchWallet();
-    const merged = mergeWallets(local, claimed);
-    saveResearchWallet({ ...merged, owner: isOpaqueAccountId(local.owner) ? local.owner : accountId });
   } catch {
     /* guest wallet stays on the device */
   }

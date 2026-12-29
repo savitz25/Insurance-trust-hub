@@ -94,7 +94,8 @@ test('cloudReadMatchesTab drops a payload listed for a different account', () =>
   const started = captureAccountFlight();
   assert.equal(cloudReadMatchesTab(started, ACCOUNT_A), true);
   assert.equal(cloudReadMatchesTab(started, ACCOUNT_B), false);
-  assert.equal(cloudReadMatchesTab(started, undefined), true);
+  assert.equal(cloudReadMatchesTab(started, undefined), false);
+  assert.equal(cloudReadMatchesTab(started, null), false);
   handleInsuranceAuthIdentity(ACCOUNT_B);
   assert.equal(cloudReadMatchesTab(started, ACCOUNT_A), false);
 });

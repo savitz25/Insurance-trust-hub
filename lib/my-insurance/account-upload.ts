@@ -53,13 +53,13 @@ export function accountFlightApplies(started: AccountFlight): boolean {
   return activeAccountPartition() === started.accountId && readAccountEpoch() === started.epoch;
 }
 
-/** Drop a cloud read when the server's account is not the tab that started it. */
+/** Drop a cloud read when the server's account is missing or not the tab that started it. */
 export function cloudReadMatchesTab(
   started: AccountFlight,
   listedAccountId: string | null | undefined,
 ): boolean {
   if (!accountFlightApplies(started) || !started.accountId) return false;
-  if (listedAccountId && listedAccountId !== started.accountId) return false;
+  if (!listedAccountId || listedAccountId !== started.accountId) return false;
   return welcomeCloudListApplies(started.accountId);
 }
 

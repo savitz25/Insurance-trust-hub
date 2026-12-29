@@ -29,9 +29,11 @@ function readAll(): ResearchSessionRow[] {
   }
 }
 
+const SESSION_DEVICE_CAP = 40;
+
 function writeAll(rows: ResearchSessionRow[]) {
   if (typeof window === 'undefined') return;
-  writePartitionedItem(GUEST_RESEARCH_SESSIONS_KEY, JSON.stringify(rows.slice(0, 40)));
+  writePartitionedItem(GUEST_RESEARCH_SESSIONS_KEY, JSON.stringify(rows.slice(0, SESSION_DEVICE_CAP)));
   window.dispatchEvent(new CustomEvent('ith-research-sessions'));
 }
 
@@ -125,22 +127,39 @@ export function claimImportedGuestSessions(accountId: string): void {
         accountId,
       ),
     );
-    const remain = guest.filter(
-      (row) =>
-        !guestRowEligibleForAccountUpload(
-          { owner: row.owner ?? row.user_id },
-          accountId,
-        ),
-    );
-    if (remain.length === 0) removeGuestItem(GUEST_RESEARCH_SESSIONS_KEY);
-    else writeGuestItem(GUEST_RESEARCH_SESSIONS_KEY, JSON.stringify(remain));
     if (claimed.length === 0) return;
     const current = readAll();
     const byHref = new Map(current.map((row) => [row.resumeHref, row]));
     for (const row of claimed) {
-      byHref.set(row.resumeHref, { ...row, owner: accountId, user_id: accountId });
+      if (byHref.has(row.resumeHref) || byHref.size < SESSION_DEVICE_CAP) {
+        byHref.set(row.resumeHref, { ...row, owner: accountId, user_id: accountId });
+      }
     }
     writeAll([...byHref.values()]);
+
+    const confirmed = new Set(readAll().map((row) => row.resumeHref));
+    const remain = guest
+      .filter((row) => {
+        if (
+          !guestRowEligibleForAccountUpload(
+            { owner: row.owner ?? row.user_id },
+            accountId,
+          )
+        ) {
+          return true;
+        }
+        return !confirmed.has(row.resumeHref);
+      })
+      .map((row) =>
+        guestRowEligibleForAccountUpload(
+          { owner: row.owner ?? row.user_id },
+          accountId,
+        )
+          ? { ...row, owner: accountId, user_id: accountId }
+          : row,
+      );
+    if (remain.length === 0) removeGuestItem(GUEST_RESEARCH_SESSIONS_KEY);
+    else writeGuestItem(GUEST_RESEARCH_SESSIONS_KEY, JSON.stringify(remain));
   } catch {
     /* guest sessions stay on the device */
   }

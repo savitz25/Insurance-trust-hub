@@ -139,11 +139,15 @@ export type PendingSaveSessionAction = {
   payload: ResearchSessionInput;
 };
 
-export type PendingSaveAction =
+export type PendingSaveAction = (
   | PendingSaveProviderAction
   | PendingSaveCalculatorAction
   | PendingSaveBasketAction
-  | PendingSaveSessionAction;
+  | PendingSaveSessionAction
+) & {
+  /** Account that first tried this pending save. Later sessions must not take it. */
+  boundAccountId?: string;
+};
 
 export type GuestSavedProvider = {
   providerSlug: string;

@@ -5,7 +5,8 @@ import { BookmarkPlus, Check, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import { saveCalculatorResultAction } from '@/actions/my-insurance';
-import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
+import { captureAccountFlight } from '@/lib/my-insurance/account-upload';
+import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
 import {
   addToolSnapshot,
   getLastSaveError,
@@ -126,7 +127,7 @@ export function SaveCalculatorButton({
       }
 
       if (mi?.user) {
-        const bound = await bindSignedInWrite(mi.user.id);
+        const bound = await bindSignedInWriteForFlight(captureAccountFlight(), mi.user.id);
         if (!bound.ok) {
           toast.error(bound.error || 'Cloud save failed', {
             description: 'Result is still on this device under your coverage plan.',

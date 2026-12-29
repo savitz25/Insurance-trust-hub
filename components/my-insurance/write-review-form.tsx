@@ -7,7 +7,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import { submitProviderReviewAction } from '@/actions/my-insurance';
-import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
+import { captureAccountFlight } from '@/lib/my-insurance/account-upload';
+import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 
@@ -53,7 +54,7 @@ export function WriteReviewForm({ providerSlug, providerName }: Props) {
     }
     setBusy(true);
     try {
-      const bound = await bindSignedInWrite(mi.user.id);
+      const bound = await bindSignedInWriteForFlight(captureAccountFlight(), mi.user.id);
       if (!bound.ok) {
         toast.error(bound.error);
         return;

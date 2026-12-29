@@ -20,8 +20,10 @@ import {
   COMMON_MEDICATIONS,
   EMPTY_DRAFT,
   MEDICATION_FORMS,
+  combinePrescriptionLists,
   createPrescriptionId,
   formatBasketForEmail,
+  guestPrescriptionsForAccountUpload,
   loadBasketFromStorage,
   normalizeDraft,
   saveBasketToStorage,
@@ -45,7 +47,7 @@ import {
   captureAccountFlight,
   cloudReadMatchesTab,
 } from '@/lib/my-insurance/account-upload';
-import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
+import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
 import { ownerForNewPlan } from '@/lib/my-insurance/plan-owner';
 import { toast } from 'sonner';
 
@@ -84,6 +86,7 @@ export function PrescriptionDrugBasket() {
   const [errors, setErrors] = useState<Partial<Record<keyof PrescriptionBasketDraft, string>>>({});
   const [confirmClear, setConfirmClear] = useState(false);
   const [loadedFromAccount, setLoadedFromAccount] = useState(false);
+  const [cloudReady, setCloudReady] = useState(!mi?.user);
   const accountKey = mi?.user?.id ?? 'guest';
   const [boundAccount, setBoundAccount] = useState(accountKey);
   if (boundAccount !== accountKey) {
@@ -91,6 +94,7 @@ export function PrescriptionDrugBasket() {
     setItems([]);
     setHydrated(false);
     setLoadedFromAccount(false);
+    setCloudReady(!mi?.user);
   }
 
   useEffect(() => {
@@ -98,74 +102,60 @@ export function PrescriptionDrugBasket() {
     const started = captureAccountFlight();
 
     async function hydrate() {
-      const params =
-        typeof window !== 'undefined'
-          ? new URLSearchParams(window.location.search)
-          : null;
-      const forceAccount =
-        params?.get('load') === 'account' || params?.get('from') === 'hq';
-
       const draftLocal = loadBasketFromStorage();
+      const guestItems = started.accountId
+        ? guestPrescriptionsForAccountUpload(started.accountId)
+        : [];
 
-      // Prefer device draft unless HQ asked to load the account basket for edit
-      if (draftLocal.length > 0 && !forceAccount) {
-        if (!cancelled && accountFlightApplies(started)) {
-          setItems(draftLocal);
-          setHydrated(true);
-        }
-        return;
-      }
-
-      // Signed-in: preload account basket into the tool
       if (mi?.user && !mi.loading) {
         const res = await getDrugBasketAction();
         const listedId = res.ok ? res.accountId : null;
-        if (
-          cancelled ||
-          !cloudReadMatchesTab(started, listedId)
-        ) {
+        if (cancelled || !cloudReadMatchesTab(started, listedId)) {
           return;
         }
-        if (res.ok && res.basket?.items?.length) {
-          const mapped = cloudItemsToLocal(res.basket.items);
-          setItems(mapped);
-          saveBasketToStorage(mapped);
-          setLoadedFromAccount(true);
+        const cloudItems =
+          res.ok && res.basket?.items?.length ? cloudItemsToLocal(res.basket.items) : [];
+        let accountItems = cloudItems;
+        if (!accountItems.length) {
+          const localAccount = loadLocalAccountDrugBasket(mi.user.id);
+          if (localAccount?.items?.length) {
+            const now = new Date().toISOString();
+            const owner = ownerForNewPlan();
+            accountItems = localAccount.items.map((item) => ({
+              id: createPrescriptionId(),
+              name: item.name,
+              strength: item.strength,
+              form: (item.form as MedicationForm) || 'Tablet',
+              dosage: item.dosage,
+              quantity: item.quantity || undefined,
+              notes: item.notes || undefined,
+              createdAt: now,
+              updatedAt: now,
+              owner,
+            }));
+          }
+        }
+        const combined = combinePrescriptionLists(
+          accountItems,
+          combinePrescriptionLists(draftLocal, guestItems),
+        );
+        if (!cancelled && accountFlightApplies(started)) {
+          setItems(combined);
+          saveBasketToStorage(combined);
+          setLoadedFromAccount(accountItems.length > 0);
           setHydrated(true);
-          setFeedback(`Loaded ${mapped.length} medication(s) from My Insurance`);
-          return;
+          setCloudReady(true);
+          if (cloudItems.length) {
+            setFeedback(`Loaded ${combined.length} medication(s) from My Insurance`);
+          }
         }
-        const localAccount = loadLocalAccountDrugBasket(mi.user.id);
-        if (
-          !cancelled &&
-          accountFlightApplies(started) &&
-          localAccount?.items?.length
-        ) {
-          const now = new Date().toISOString();
-          const owner = ownerForNewPlan();
-          const mapped: PrescriptionItem[] = localAccount.items.map((item) => ({
-            id: createPrescriptionId(),
-            name: item.name,
-            strength: item.strength,
-            form: (item.form as MedicationForm) || 'Tablet',
-            dosage: item.dosage,
-            quantity: item.quantity || undefined,
-            notes: item.notes || undefined,
-            createdAt: now,
-            updatedAt: now,
-            owner,
-          }));
-          setItems(mapped);
-          saveBasketToStorage(mapped);
-          setLoadedFromAccount(true);
-          setHydrated(true);
-          return;
-        }
+        return;
       }
 
       if (!cancelled && accountFlightApplies(started)) {
         setItems(draftLocal);
         setHydrated(true);
+        setCloudReady(true);
       }
     }
 
@@ -287,7 +277,7 @@ export function PrescriptionDrugBasket() {
         'Also delete the prescription basket saved in the My Insurance workspace?'
       );
       if (alsoCloud) {
-        const bound = await bindSignedInWrite(mi.user.id);
+        const bound = await bindSignedInWriteForFlight(captureAccountFlight(), mi.user.id);
         if (!bound.ok) {
           toast.error(bound.error);
           return;
@@ -652,7 +642,7 @@ export function PrescriptionDrugBasket() {
                 sort_order: index,
               }))}
               className="h-12 flex-1 sm:flex-none sm:min-w-[200px]"
-              disabled={items.length === 0}
+              disabled={items.length === 0 || (Boolean(mi?.user) && !cloudReady)}
             />
             <Button
               type="button"

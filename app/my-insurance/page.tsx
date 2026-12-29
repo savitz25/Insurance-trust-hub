@@ -38,7 +38,7 @@ export default async function MyInsurancePage({ searchParams }: PageProps) {
   let accountCounts = null;
   if (data?.userId) {
     try {
-      accountCounts = await getInsuranceAccountCountsAction();
+      accountCounts = await getInsuranceAccountCountsAction(data.userId);
     } catch {
       accountCounts = null;
     }

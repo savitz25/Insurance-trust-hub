@@ -27,6 +27,15 @@ function fixture(kind, { failure = false, deferred = false, guest = false } = {}
     '@/actions/my-insurance': { saveDrugBasketAction: save, saveCalculatorResultAction: save },
     '@/lib/my-insurance/storage': { addToolSnapshot: () => ({}), getLastSaveError: () => null },
     '@/lib/my-insurance/guest-storage': { stashPendingSaveAction() {}, stashPostLoginRedirect() {} },
+    '@/lib/my-insurance/account-write-bind': {
+      bindSignedInWrite: async (id) => (id ? { ok: true, accountId: id } : { ok: false, error: 'Sign in required' }),
+      bindSignedInWriteForFlight: async (_started, id) =>
+        id ? { ok: true, accountId: id } : { ok: false, error: 'Sign in required' },
+    },
+    '@/lib/my-insurance/account-upload': {
+      captureAccountFlight: () => ({ accountId: user?.id ?? null, epoch: 'e' }),
+      accountFlightApplies: () => true,
+    },
     '@/lib/my-insurance/drug-basket-local': { saveLocalAccountDrugBasket() {} },
     '@/lib/my-insurance/constants': { MY_INSURANCE_PATH: '/my-insurance', DRUG_BASKET_PATH: '/tools/prescription-drug-list' },
     sonner: { toast: Object.fromEntries(['success', 'error', 'message'].map(k => [k, message => notices.push({ kind: k, message })])) },

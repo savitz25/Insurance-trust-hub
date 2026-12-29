@@ -181,6 +181,29 @@ export function guestPrescriptionsForAccountUpload(accountId: string): Prescript
   }
 }
 
+export function prescriptionIdentity(item: Pick<PrescriptionItem, 'id' | 'name' | 'strength' | 'form' | 'dosage'>): string {
+  return `${item.name}|${item.strength}|${item.form}|${item.dosage}`.toLowerCase();
+}
+
+/** Union cloud/account items with claimed guest items. Cloud rows stay. */
+export function combinePrescriptionLists(
+  accountItems: PrescriptionItem[],
+  guestItems: PrescriptionItem[],
+): PrescriptionItem[] {
+  const byId = new Map<string, PrescriptionItem>();
+  const bySig = new Set<string>();
+  for (const item of accountItems) {
+    byId.set(item.id, item);
+    bySig.add(prescriptionIdentity(item));
+  }
+  for (const item of guestItems) {
+    if (byId.has(item.id) || bySig.has(prescriptionIdentity(item))) continue;
+    byId.set(item.id, item);
+    bySig.add(prescriptionIdentity(item));
+  }
+  return [...byId.values()];
+}
+
 export function claimImportedGuestPrescriptions(accountId: string): void {
   if (typeof window === 'undefined' || !isOpaqueAccountId(accountId)) return;
   try {
@@ -192,19 +215,24 @@ export function claimImportedGuestPrescriptions(accountId: string): void {
     const claimed = items
       .filter((item) => guestRowEligibleForAccountUpload({ owner: item.owner }, accountId))
       .map((item) => ({ ...item, owner: accountId }));
-    const remain = items.filter(
-      (item) => !guestRowEligibleForAccountUpload({ owner: item.owner }, accountId),
-    );
+    if (claimed.length === 0) return;
+    const combined = combinePrescriptionLists(loadBasketFromStorage(), claimed);
+    writePartitionedItem(PRESCRIPTION_BASKET_STORAGE_KEY, JSON.stringify(combined));
+    const confirmed = loadBasketFromStorage();
+    const confirmedIds = new Set(confirmed.map((item) => item.id));
+    const confirmedSigs = new Set(confirmed.map((item) => prescriptionIdentity(item)));
+    const remain = items
+      .filter((item) => {
+        if (!guestRowEligibleForAccountUpload({ owner: item.owner }, accountId)) return true;
+        return !confirmedIds.has(item.id) && !confirmedSigs.has(prescriptionIdentity(item));
+      })
+      .map((item) =>
+        guestRowEligibleForAccountUpload({ owner: item.owner }, accountId)
+          ? { ...item, owner: accountId }
+          : item,
+      );
     if (remain.length === 0) removeGuestItem(PRESCRIPTION_BASKET_STORAGE_KEY);
     else writeGuestItem(PRESCRIPTION_BASKET_STORAGE_KEY, JSON.stringify(remain));
-    if (claimed.length === 0) return;
-    const current = loadBasketFromStorage();
-    const byId = new Map(current.map((item) => [item.id, item]));
-    for (const item of claimed) byId.set(item.id, item);
-    writePartitionedItem(
-      PRESCRIPTION_BASKET_STORAGE_KEY,
-      JSON.stringify([...byId.values()]),
-    );
   } catch {
     /* guest list stays on the device */
   }

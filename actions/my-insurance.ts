@@ -54,9 +54,13 @@ async function insuranceDb(): Promise<any> {
   return (await createClient()) as any;
 }
 
-export async function ensureUserProfileAction(): Promise<{ ok: boolean }> {
+export async function ensureUserProfileAction(
+  expectedAccountId?: string | null,
+): Promise<{ ok: boolean }> {
   const user = await getAuthenticatedUser();
   if (!user) return { ok: false };
+  const bound = bindAccountWrite(user.id, expectedAccountId);
+  if (!bound.ok) return { ok: false };
   const supabase = await createClient();
   await ensureUserProfile(supabase, user);
   return { ok: true };
@@ -478,11 +482,15 @@ export async function removeDrugBasketItemAction(
   }
 }
 
-export async function emailDrugBasketAction(): Promise<
+export async function emailDrugBasketAction(
+  expectedAccountId?: string | null,
+): Promise<
   { ok: true } | { ok: false; error: string }
 > {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     if (!user.email) return { ok: false, error: 'No email on account' };
     const data = await getMyInsuranceDashboardData();
     const basket = data?.drugBasket;
@@ -1209,9 +1217,13 @@ export async function signOutAction(): Promise<void> {
   revalidatePath(MY_INSURANCE_PATH);
 }
 
-export async function sendWelcomeIfNeededAction(): Promise<void> {
+export async function sendWelcomeIfNeededAction(
+  expectedAccountId?: string | null,
+): Promise<void> {
   const user = await getAuthenticatedUser();
   if (!user?.email) return;
+  const bound = bindAccountWrite(user.id, expectedAccountId);
+  if (!bound.ok) return;
   void sendWelcomeEmail({ to: user.email }).catch(() => undefined);
 }
 

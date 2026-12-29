@@ -6,7 +6,8 @@ import { BookmarkPlus, Mail, Shield } from 'lucide-react';
 import type { Provider } from '@/types/provider';
 import { Button } from '@/components/ui/button';
 import { saveComparisonAction } from '@/actions/my-insurance';
-import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
+import { captureAccountFlight } from '@/lib/my-insurance/account-upload';
+import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import { COMPARE_PATH } from '@/lib/my-insurance/constants';
 import { toast } from 'sonner';
@@ -84,8 +85,9 @@ export function ProviderCompareView({ providers, comparisonId }: Props) {
       return;
     }
     const expectedAccountId = mi.user.id;
+    const started = captureAccountFlight();
     startTransition(async () => {
-      const bound = await bindSignedInWrite(expectedAccountId);
+      const bound = await bindSignedInWriteForFlight(started, expectedAccountId);
       if (!bound.ok) {
         toast.error(bound.error);
         return;

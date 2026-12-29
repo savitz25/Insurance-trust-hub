@@ -55,7 +55,7 @@ export function Navbar() {
       try {
         const cloud = await listSavedProviderSlugsAction();
         const listed = normalizeCloudSlugList(cloud);
-        if (listed.accountId && mi?.user?.id && listed.accountId !== mi.user.id) return;
+        if (!listed.accountId || listed.accountId !== mi?.user?.id) return;
         if (!cancelled) setAccountBadge(listed.slugs.length);
       } catch {
         if (!cancelled) setAccountBadge(0);

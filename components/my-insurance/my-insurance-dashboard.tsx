@@ -42,7 +42,7 @@ import { dashboardDataChoice } from '@/lib/my-insurance/dashboard-viewer';
 import { clearAccountPartition } from '@/lib/my-insurance/device-partition';
 import { handleInsuranceAuthIdentity } from '@/lib/my-insurance/account-tab';
 import { captureAccountFlight, cloudReadMatchesTab } from '@/lib/my-insurance/account-upload';
-import { bindSignedInWrite } from '@/lib/my-insurance/account-write-bind';
+import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { GuestInsuranceHq } from '@/components/my-insurance/guest-insurance-hq';
@@ -105,9 +105,16 @@ export function MyInsuranceDashboard({ initial }: Props) {
   }, [loading, user, syncAuthContinuity, router]);
 
   const handleExport = async () => {
+    const shownAccountId = user?.id ?? null;
     setExporting(true);
     try {
-      const exported = await exportAccountDataAction();
+      const started = captureAccountFlight();
+      const bound = await bindSignedInWriteForFlight(started, shownAccountId);
+      if (!bound.ok) {
+        toast.error('Export failed');
+        return;
+      }
+      const exported = await exportAccountDataAction(bound.accountId);
       const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -124,12 +131,20 @@ export function MyInsuranceDashboard({ initial }: Props) {
   };
 
   const handleDeleteAccount = async () => {
-    const accountId = user?.id ?? null;
+    const shownAccountId = user?.id ?? null;
     setDeleting(true);
     try {
-      await deleteAccountAction();
+      const started = captureAccountFlight();
+      const bound = await bindSignedInWriteForFlight(started, shownAccountId);
+      if (!bound.ok) {
+        toast.error('Could not delete account');
+        setDeleting(false);
+        setConfirmDelete(false);
+        return;
+      }
+      await deleteAccountAction(bound.accountId);
       try {
-        if (accountId) clearAccountPartition(localStorage, accountId);
+        clearAccountPartition(localStorage, bound.accountId);
       } catch {
         // A non-uuid id is not a device partition. The account delete already finished.
       }
@@ -336,7 +351,7 @@ function CloudComparisons({
                     size="sm"
                     variant="ghost"
                     onClick={async () => {
-                      const bound = await bindSignedInWrite(captureAccountFlight().accountId);
+                      const bound = await bindSignedInWriteForFlight(captureAccountFlight());
                       if (!bound.ok) {
                         toast.error(bound.error);
                         return;
@@ -406,7 +421,7 @@ function CloudReviews({
                   size="sm"
                   variant="ghost"
                   onClick={async () => {
-                    const bound = await bindSignedInWrite(captureAccountFlight().accountId);
+                    const bound = await bindSignedInWriteForFlight(captureAccountFlight());
                     if (!bound.ok) {
                       toast.error(bound.error);
                       return;
@@ -550,7 +565,13 @@ function CloudDrugBasket({
                 variant="outline"
                 className="gap-1.5"
                 onClick={async () => {
-                  const res = await emailDrugBasketAction();
+                  const started = captureAccountFlight();
+                  const bound = await bindSignedInWriteForFlight(started, user?.id ?? null);
+                  if (!bound.ok) {
+                    toast.error(bound.error);
+                    return;
+                  }
+                  const res = await emailDrugBasketAction(bound.accountId);
                   if (res.ok) toast.success('Basket emailed to you');
                   else toast.error(res.error);
                 }}
@@ -570,7 +591,7 @@ function CloudDrugBasket({
                   ) {
                     return;
                   }
-                  const bound = await bindSignedInWrite(captureAccountFlight().accountId);
+                  const bound = await bindSignedInWriteForFlight(captureAccountFlight());
                   if (!bound.ok) {
                     toast.error(bound.error);
                     return;
@@ -615,7 +636,7 @@ function CloudDrugBasket({
                     size="sm"
                     variant="ghost"
                     onClick={async () => {
-                      const bound = await bindSignedInWrite(captureAccountFlight().accountId);
+                      const bound = await bindSignedInWriteForFlight(captureAccountFlight());
                       if (!bound.ok) {
                         toast.error(bound.error);
                         return;

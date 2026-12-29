@@ -5,6 +5,7 @@ import {
   POST_LOGIN_REDIRECT_KEY,
 } from '@/lib/my-insurance/constants';
 import {
+  activeAccountPartition,
   readGuestItem,
   readPartitionedItem,
   removeGuestItem,
@@ -54,6 +55,7 @@ export function removeGuestProvider(providerSlug: string): void {
   if (typeof window === 'undefined') return;
   const next = getGuestSavedProviders().filter((p) => p.providerSlug !== providerSlug);
   writePartitionedItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify(next));
+  if (activeAccountPartition()) return;
   try {
     const raw = readGuestItem(GUEST_SAVED_PROVIDERS_KEY);
     if (!raw) return;
