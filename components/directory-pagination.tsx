@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { buildDirectoryHref } from '@/lib/directory/params';
+import { buildDirectoryHref, formatDirectoryTotalLabel } from '@/lib/directory/params';
 
 type DirectoryPaginationProps = {
   page: number;
@@ -9,6 +9,7 @@ type DirectoryPaginationProps = {
   total: number;
   pageSize: number;
   searchParams: Record<string, string>;
+  totalApproximate?: boolean;
   className?: string;
 };
 
@@ -32,6 +33,7 @@ export function DirectoryPagination({
   total,
   pageSize,
   searchParams,
+  totalApproximate = false,
   className,
 }: DirectoryPaginationProps) {
   if (totalPages <= 1 || total <= pageSize) return null;
@@ -55,7 +57,8 @@ export function DirectoryPagination({
       )}
     >
       <p className="text-sm text-muted-foreground">
-        Showing {from.toLocaleString()}–{to.toLocaleString()} of {total.toLocaleString()}{' '}
+        Showing {from.toLocaleString()}–{to.toLocaleString()} of{' '}
+        {formatDirectoryTotalLabel(total, totalApproximate)}{' '}
         verified research listings
         <span className="text-muted-foreground/80">
           {' '}

@@ -6,12 +6,14 @@ import { Grid3X3, List, ArrowUpDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { formatDirectoryTotalLabel } from '@/lib/directory/params';
 
 interface DirectoryControlsProps {
   total: number;
   showing?: number;
   page?: number;
   pageSize?: number;
+  totalApproximate?: boolean;
   className?: string;
 }
 
@@ -20,6 +22,7 @@ export function DirectoryControls({
   showing,
   page = 1,
   pageSize,
+  totalApproximate = false,
   className,
 }: DirectoryControlsProps) {
   const router = useRouter();
@@ -28,13 +31,18 @@ export function DirectoryControls({
 
   const sort = searchParams.get('sort') ?? 'name';
   const view = searchParams.get('view') ?? 'grid';
+  const emptyPage = typeof showing === 'number' && showing === 0;
   const from =
-    pageSize && total > 0 ? (page - 1) * pageSize + 1 : showing ? 1 : 0;
+    pageSize && total > 0 && !emptyPage ? (page - 1) * pageSize + 1 : showing ? 1 : 0;
   const to =
-    pageSize && total > 0
+    pageSize && total > 0 && !emptyPage
       ? Math.min(page * pageSize, total)
       : showing ?? total;
-  const showRange = total > 0 && (typeof showing === 'number' ? showing < total : page > 1);
+  const showRange =
+    !emptyPage &&
+    total > 0 &&
+    (typeof showing === 'number' ? showing < total : page > 1);
+  const totalLabel = formatDirectoryTotalLabel(emptyPage ? 0 : total, !emptyPage && totalApproximate);
 
   function updateParam(key: string, value: string) {
     const params = new URLSearchParams(searchParams.toString());
@@ -58,16 +66,16 @@ export function DirectoryControls({
             </span>{' '}
             of{' '}
             <span className="font-semibold text-foreground">
-              {total.toLocaleString()}
+              {totalLabel}
             </span>{' '}
             verified research listings
           </>
         ) : (
           <>
             <span className="font-semibold text-foreground">
-              {total.toLocaleString()}
+              {emptyPage ? '0' : totalLabel}
             </span>{' '}
-            verified research listing{total === 1 ? '' : 's'}
+            verified research listing{!emptyPage && total === 1 ? '' : 's'}
           </>
         )}
         {isPending && <span className="ml-2 text-xs">Updating…</span>}
