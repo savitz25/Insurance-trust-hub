@@ -463,13 +463,36 @@ export function interpretIdentityAndLocal(
   // recognized category/product/location phrase is excluded and never reaches this branch.
   //
   // INS-UX-NAV-SEARCH-001: a single recognized state/geography token may still be part of a
-  // distinctive brand ("florida peninsula", "florida blue"). Strip known place text; if at least
-  // one non-generic token remains, keep the FULL query as nameQuery. Pure geography ("florida")
-  // and class+geo discovery ("florida insurance company") stay on the geography/class path.
-  const distinctiveAfterGeography = distinctiveNameTokens(stripKnownPlaceText(q));
+  // distinctive brand ("florida peninsula", "florida blue", "texas mutual"). Strip known place
+  // text; if at least one non-generic token remains, keep the FULL query as nameQuery. Pure
+  // geography ("florida") and class+geo discovery ("florida insurance company") stay on the
+  // geography/class path.
+  //
+  // INS-UX-NAV-SEARCH-001-FIX-002: prepositional geography ("insurance in Florida",
+  // "insurance for Florida", "insurance near Florida") is not a state-named brand. "in" and
+  // similar connectors must not count as the distinctive residue after the place is stripped.
+  const NAME_GEO_PREPOSITIONS = new Set([
+    "in",
+    "at",
+    "on",
+    "by",
+    "for",
+    "from",
+    "to",
+    "of",
+    "with",
+  ]);
+  const distinctiveAfterGeography = distinctiveNameTokens(stripKnownPlaceText(q)).filter(
+    (token) => !NAME_GEO_PREPOSITIONS.has(token),
+  );
+  const prepositionalGeography = states.length === 1 && /\b(?:in|at|for|from)\b/i.test(q);
+  const insuranceLedGeography = states.length === 1 && /^insurance\b/i.test(q.trim());
   const geographyAllowsName =
     states.length === 0 ||
-    (states.length === 1 && distinctiveAfterGeography.length >= 1);
+    (states.length === 1 &&
+      distinctiveAfterGeography.length >= 1 &&
+      !prepositionalGeography &&
+      !insuranceLedGeography);
   if (
     !cls &&
     geographyAllowsName &&
@@ -478,7 +501,7 @@ export function interpretIdentityAndLocal(
     !/\b(?:how|what|where|when|why|which|who|is|are|does|do|can|should|will|would|show|find|open|browse|research|check|named)\b/i.test(
       q,
     ) &&
-    !/\b(?:near|nearby|local|zip|directory|county|homeowners?|auto|automobile|car|vehicle|flood|nfip|renters?|umbrella|medicare|life|health|property|casualty|agenc(?:y|ies)|agents?|brokers?|producers?|providers?|insurers?|carriers?|compan(?:y|ies)|npn|naic)\b/i.test(
+    !/\b(?:near|nearby|local|zip|directory|county|homeowners?|auto|automobile|car|vehicle|flood|nfip|renters?|umbrella|medicare|life|health|property|casualty|agenc(?:y|ies)|agents?|brokers?|producers?|providers?|insurers?|carriers?|compan(?:y|ies)|npn|naic|enforcement|complaints?|exams?|examinations?)\b/i.test(
       q,
     ) &&
     distinctiveNameTokens(q).length >= 1

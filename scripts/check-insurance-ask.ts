@@ -78,6 +78,18 @@ assert(justFlorida.query.intent !== 'NAME_IDENTITY', 'bare florida stays geograp
 const flCompany = q('florida insurance company');
 assert(flCompany.query.intent !== 'NAME_IDENTITY', 'florida insurance company stays class+geo discovery');
 
+const insuranceInFlorida = q('insurance in Florida');
+assert(insuranceInFlorida.query.intent !== 'NAME_IDENTITY', 'insurance in Florida is not a brand name');
+assert(insuranceInFlorida.query.refinement === 'class', 'insurance in Florida stays entity-class clarification');
+assert(insuranceInFlorida.query.terminalState === 'NEEDS_CLARIFICATION', 'insurance in Florida needs class clarification');
+assert(!insuranceInFlorida.query.nameQuery, 'insurance in Florida does not run a name lookup');
+assert(peninsula.query.intent === 'NAME_IDENTITY', 'florida peninsula stays a name lookup next to insurance-in-Florida clarification');
+assert(floridaBlue.query.intent === 'NAME_IDENTITY', 'florida blue stays a name lookup next to insurance-in-Florida clarification');
+const texasMutual = q('texas mutual');
+assert(texasMutual.query.mode === 'entity' && texasMutual.query.intent === 'NAME_IDENTITY', 'texas mutual is a name lookup');
+assert(q('insurance for Florida').query.intent !== 'NAME_IDENTITY', 'insurance for Florida is not a brand name');
+assert(q('insurance near Florida').query.intent !== 'NAME_IDENTITY', 'insurance near Florida is not a brand name');
+
 const clarificationRecovery = recoveryFor({
   mode: 'fail_closed',
   page: 1,
