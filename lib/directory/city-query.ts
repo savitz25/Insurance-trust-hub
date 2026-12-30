@@ -1,6 +1,6 @@
 /**
- * Directory free-text → recognized US city (for city-column matching).
- * Exact-ZIP callers never go through this path.
+ * Directory free-text → recognized US city (for `cities` text[] matching).
+ * Exact-ZIP callers never go through this path. There is no `providers.city` column.
  */
 import { matchKnownCity } from '@/lib/insurance-ask/us-cities';
 

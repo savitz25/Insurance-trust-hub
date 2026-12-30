@@ -60,9 +60,49 @@ export function shouldExcludeFromConsumerDiscovery(input: {
   return false;
 }
 
-function csLicenseType(type: string): string {
+/**
+ * PostgREST `or=` value for jsonb containment of one license type.
+ * Quotes the JSON so commas/spaces never split `or()` / `and()`.
+ * Operator is `column.cs` or `column.not.cs` — never `not.column.cs`
+ * (`not.` before the column is a logic-tree operator and yields PGRST100).
+ */
+export function licenseInfoContainsTypeClause(
+  type: string,
+  opts?: { negated?: boolean }
+): string {
   const payload = JSON.stringify({ licenses: [{ type }] });
-  return `license_info.cs."${payload.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  const quoted = `"${payload.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  return opts?.negated
+    ? `license_info.not.cs.${quoted}`
+    : `license_info.cs.${quoted}`;
+}
+
+/**
+ * Keep null license_info, any row with AGENCY LICENSE (including dual-licensed),
+ * and rows that do not contain the excluded warranty/adjusting types.
+ */
+export function consumerDiscoveryLicenseOrClause(opts?: {
+  allowAdjusting?: boolean;
+}): string {
+  const excluded: string[] = [...DISCOVERY_WARRANTY_LICENSE_TYPES];
+  if (!opts?.allowAdjusting) {
+    excluded.push(...DISCOVERY_ADJUSTING_LICENSE_TYPES);
+  }
+  const notExcluded = excluded
+    .map((t) => licenseInfoContainsTypeClause(t, { negated: true }))
+    .join(',');
+  return [
+    'license_info.is.null',
+    licenseInfoContainsTypeClause(AGENCY_LICENSE_TYPE),
+    `and(${notExcluded})`,
+  ].join(',');
+}
+
+export function publicAdjusterMatchOrClause(): string {
+  return [
+    'specialties.cs.{"Public Adjuster"}',
+    licenseInfoContainsTypeClause('PUBLIC ADJUSTING FIRM'),
+  ].join(',');
 }
 
 /**
@@ -72,12 +112,5 @@ function csLicenseType(type: string): string {
 export function applyConsumerDiscoveryLicenseFilter<
   T extends { or: (filters: string) => T },
 >(query: T, opts?: { allowAdjusting?: boolean }): T {
-  const excluded: string[] = [...DISCOVERY_WARRANTY_LICENSE_TYPES];
-  if (!opts?.allowAdjusting) {
-    excluded.push(...DISCOVERY_ADJUSTING_LICENSE_TYPES);
-  }
-  const notExcluded = excluded.map((t) => `not.${csLicenseType(t)}`).join(',');
-  return query.or(
-    `license_info.is.null,${csLicenseType(AGENCY_LICENSE_TYPE)},and(${notExcluded})`
-  );
+  return query.or(consumerDiscoveryLicenseOrClause(opts));
 }
