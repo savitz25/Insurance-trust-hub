@@ -16,6 +16,7 @@ export type AccountOverflow = {
   shortlist: unknown[];
   snapshots: unknown[];
   sessions: unknown[];
+  plans: unknown[];
   walletPlans: unknown[];
   walletDoctors: unknown[];
   walletDrugs: unknown[];
@@ -28,6 +29,7 @@ export type OverflowPatch = {
   shortlist?: unknown[];
   snapshots?: unknown[];
   sessions?: unknown[];
+  plans?: unknown[];
   walletPlans?: unknown[];
   walletDoctors?: unknown[];
   walletDrugs?: unknown[];
@@ -45,6 +47,7 @@ export function emptyAccountOverflow(): AccountOverflow {
     shortlist: [],
     snapshots: [],
     sessions: [],
+    plans: [],
     walletPlans: [],
     walletDoctors: [],
     walletDrugs: [],
@@ -65,6 +68,7 @@ export function loadAccountOverflow(accountId: string): AccountOverflow {
       shortlist: asArray(parsed.shortlist),
       snapshots: asArray(parsed.snapshots),
       sessions: asArray(parsed.sessions),
+      plans: asArray(parsed.plans),
       walletPlans: asArray(parsed.walletPlans),
       walletDoctors: asArray(parsed.walletDoctors),
       walletDrugs: asArray(parsed.walletDrugs),
@@ -83,6 +87,7 @@ export function saveAccountOverflow(accountId: string, next: AccountOverflow): v
     next.shortlist.length === 0 &&
     next.snapshots.length === 0 &&
     next.sessions.length === 0 &&
+    next.plans.length === 0 &&
     next.walletPlans.length === 0 &&
     next.walletDoctors.length === 0 &&
     next.walletDrugs.length === 0 &&
@@ -155,6 +160,9 @@ export function pushAccountOverflow(accountId: string, patch: OverflowPatch): vo
     ),
     sessions: mergeByIdentity(current.sessions, patch.sessions ?? [], (row) =>
       rowIdentity(row, ['resumeHref', 'id']),
+    ),
+    plans: mergeByIdentity(current.plans, patch.plans ?? [], (row) =>
+      rowIdentity(row, ['id']),
     ),
     walletPlans: mergeByIdentity(current.walletPlans, patch.walletPlans ?? [], (row) =>
       rowIdentity(row, ['id']),

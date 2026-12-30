@@ -56,8 +56,11 @@ import {
   updateWalletNotes,
   updateWalletPreferences,
   upsertWalletDoctor,
+  upsertWalletDrug,
   upsertWalletPlan,
   WALLET_FULL_MESSAGE,
+  explorerSessionCannotFit,
+  saveExplorerSessionToWallet,
   walletPlanWouldExceedCap,
 } from './research-wallet';
 import {
@@ -65,6 +68,7 @@ import {
   calculatorImportFingerprint,
   claimImportedGuestStore,
   createPlan,
+  deletePlan,
   guestCalculatorSnapshotsForMerge,
   loadState,
   MAX_SAVED_PROVIDERS,
@@ -1592,4 +1596,228 @@ test('createPlan guest plans are labelled and all of them carry into the account
   }>;
   assert.equal(guestRemain.some((plan) => plan.label === 'Home plan'), false);
   assert.equal(guestRemain.some((plan) => plan.label === 'Car plan'), false);
+});
+
+function fullCloudWallet() {
+  return {
+    version: 1 as const,
+    updatedAt: 't',
+    plans: Array.from({ length: MAX_PLANS }, (_, i) => ({
+      id: `p${i}`,
+      planId: `P${i}`,
+      planYear: 2026,
+      name: `PN${i}`,
+      issuerName: 'I',
+      xrayPath: '/x',
+      savedAt: 't',
+      source: 'x',
+      owner: ACCOUNT_A,
+    })),
+    doctors: Array.from({ length: MAX_DOCTORS }, (_, i) => ({
+      id: `d${i}`,
+      npi: String(1000000000 + i),
+      name: `C${i}`,
+      savedAt: 't',
+      owner: ACCOUNT_A,
+    })),
+    drugs: Array.from({ length: 30 }, (_, i) => ({
+      id: `r${i}`,
+      rxcui: String(100 + i),
+      name: `R${i}`,
+      savedAt: 't',
+      owner: ACCOUNT_A,
+    })),
+    preferences: {},
+    notes: 'n',
+    notesOwner: ACCOUNT_A,
+    owner: ACCOUNT_A,
+  };
+}
+
+test('cap-skipped unsynced wallet rows park in overflow instead of dropping', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  upsertWalletDoctor({ npi: '9999999999', name: 'GuestDoc' });
+  upsertWalletDrug({ rxcui: '9999', name: 'GuestDrug' });
+  upsertWalletPlan({
+    planId: 'GP',
+    planYear: 2026,
+    name: 'GuestPlan',
+    issuerName: 'I',
+    xrayPath: '/x',
+    source: 'x',
+  });
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestWallet(ACCOUNT_A);
+  const merged = mergeSignedInWalletFromGuest(ACCOUNT_A, fullCloudWallet());
+  assert.equal(merged.leftover.doctors.some((row) => row.name === 'GuestDoc'), true);
+  assert.equal(merged.leftover.drugs.some((row) => row.name === 'GuestDrug'), true);
+  assert.equal(merged.leftover.plans.some((row) => row.name === 'GuestPlan'), true);
+  saveResearchWallet(merged.wallet, { skipUnsynced: true, preserveUpdatedAt: true });
+  clearWalletUnsynced(ACCOUNT_A);
+  finalizeWalletGuestClaim(ACCOUNT_A, merged.leftover);
+  const overflow = loadAccountOverflow(ACCOUNT_A);
+  assert.equal(overflow.walletDoctors.some((row) => (row as { name?: string }).name === 'GuestDoc'), true);
+  assert.equal(overflow.walletDrugs.some((row) => (row as { name?: string }).name === 'GuestDrug'), true);
+  assert.equal(overflow.walletPlans.some((row) => (row as { name?: string }).name === 'GuestPlan'), true);
+  assert.equal((localStorage.getItem('ith:research-wallet:v1') || '').includes('GuestDoc'), false);
+});
+
+test('a parked guest note stays in overflow while notesTouched until it fits in full', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  updateWalletNotes('GUESTNOTE important');
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestWallet(ACCOUNT_A);
+  const cloud = {
+    version: 1 as const,
+    updatedAt: 't',
+    plans: [],
+    doctors: [],
+    drugs: [],
+    preferences: {},
+    notes: 'A'.repeat(1995),
+    notesOwner: ACCOUNT_A,
+    owner: ACCOUNT_A,
+  };
+  const claimed = mergeSignedInWalletFromGuest(ACCOUNT_A, cloud);
+  saveResearchWallet(claimed.wallet, { skipUnsynced: true, preserveUpdatedAt: true });
+  finalizeWalletGuestClaim(ACCOUNT_A, claimed.leftover);
+  assert.equal(loadAccountOverflow(ACCOUNT_A).walletNotes.includes('GUESTNOTE'), true);
+
+  const current = loadResearchWallet().notes;
+  updateWalletNotes(current.slice(0, -1) + 'B');
+  const afterChar = mergeSignedInWalletFromGuest(ACCOUNT_A, {
+    ...cloud,
+    notes: loadResearchWallet().notes,
+  });
+  finalizeWalletGuestClaim(ACCOUNT_A, afterChar.leftover);
+  assert.equal(loadAccountOverflow(ACCOUNT_A).walletNotes.includes('important'), true);
+  assert.equal(afterChar.wallet.notes.includes('GUESTNOTE important'), false);
+
+  updateWalletNotes(loadResearchWallet().notes.slice(200));
+  const afterDelete = mergeSignedInWalletFromGuest(ACCOUNT_A, {
+    ...cloud,
+    notes: loadResearchWallet().notes,
+  });
+  saveResearchWallet(afterDelete.wallet, { skipUnsynced: true });
+  finalizeWalletGuestClaim(ACCOUNT_A, afterDelete.leftover);
+  assert.equal(loadResearchWallet().notes.includes('important'), true);
+  assert.equal((loadAccountOverflow(ACCOUNT_A).walletNotes || '').includes('important'), false);
+});
+
+test('Save research to wallet is blocked when a doctor does not fit', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  saveResearchWallet(
+    {
+      version: 1,
+      updatedAt: 't',
+      plans: [],
+      doctors: Array.from({ length: MAX_DOCTORS }, (_, i) => ({
+        id: `d${i}`,
+        npi: String(1000000000 + i),
+        name: `C${i}`,
+        savedAt: 't',
+        owner: ACCOUNT_A,
+      })),
+      drugs: [],
+      preferences: {},
+      notes: '',
+      owner: ACCOUNT_A,
+    },
+    { skipUnsynced: true },
+  );
+  assert.equal(
+    explorerSessionCannotFit(loadResearchWallet(), { doctors: [{ npi: '4444444444' }] }),
+    true,
+  );
+  const after = saveExplorerSessionToWallet({
+    zip: '33101',
+    doctors: [{ npi: '4444444444', name: 'SessDoc' }],
+  });
+  assert.equal(after.doctors.some((row) => row.name === 'SessDoc'), false);
+  assert.equal(WALLET_FULL_MESSAGE.includes('wallet is full'), true);
+});
+
+test('guest coverage plans past 25 park in overflow and refill after a delete', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  for (let i = 0; i < 24; i += 1) {
+    createPlan({ label: `Acc ${i}`, notes: `acc ${i}` });
+  }
+  handleInsuranceAuthIdentity(null);
+  for (const label of ['G one', 'G two', 'G three']) {
+    createPlan({
+      label,
+      notes: `gnote ${label}`,
+      protectFocus: ['health'],
+      location: { zip: '33101', state: 'FL' },
+    });
+  }
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestStore(ACCOUNT_A);
+  const account24 = loadState().plans;
+  const overflow24 = loadAccountOverflow(ACCOUNT_A).plans as Array<{
+    label?: string;
+    notes?: string;
+    location?: { zip?: string };
+    protectFocus?: string[];
+  }>;
+  const guest24 = JSON.parse(localStorage.getItem(MY_INSURANCE_STORE_KEY) || '{"plans":[]}').plans as Array<{
+    notes?: string;
+  }>;
+  const all24 = [...account24, ...overflow24];
+  assert.equal(account24.length, 25);
+  assert.equal(account24.some((plan) => plan.label === 'Acc 0'), true);
+  assert.equal(account24.some((plan) => plan.label === 'Acc 23'), true);
+  assert.equal(all24.filter((plan) => String(plan.notes || '').includes('gnote')).length, 3);
+  assert.equal(overflow24.some((plan) => (plan.notes || '').includes('gnote')), true);
+  assert.equal(
+    overflow24.every(
+      (plan) =>
+        Boolean(plan.label) &&
+        Boolean(plan.notes) &&
+        Boolean(plan.location?.zip) &&
+        Array.isArray(plan.protectFocus),
+    ),
+    true,
+  );
+  assert.equal(guest24.some((plan) => (plan.notes || '').includes('gnote')), false);
+
+  const extra = account24.find((plan) => plan.label?.startsWith('Acc '));
+  assert.ok(extra);
+  deletePlan(extra!.id);
+  const afterDelete = loadState().plans;
+  assert.equal(afterDelete.length, 25);
+  assert.equal(afterDelete.some((plan) => (plan.notes || '').includes('gnote')), true);
+
+  handleInsuranceAuthIdentity(null);
+  localStorage.removeItem(MY_INSURANCE_STORE_KEY);
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  clearAccountPartition(localStorage, ACCOUNT_A);
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  for (let i = 0; i < 25; i += 1) {
+    createPlan({ label: `Full ${i}`, notes: `full ${i}` });
+  }
+  handleInsuranceAuthIdentity(null);
+  createPlan({
+    label: 'G overflow',
+    notes: 'gnote overflow',
+    protectFocus: ['home'],
+    location: { zip: '33101' },
+  });
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestStore(ACCOUNT_A);
+  assert.equal(loadState().plans.length, 25);
+  assert.equal(
+    loadAccountOverflow(ACCOUNT_A).plans.some(
+      (row) => (row as { notes?: string }).notes === 'gnote overflow',
+    ),
+    true,
+  );
+  const guest25 = JSON.parse(localStorage.getItem(MY_INSURANCE_STORE_KEY) || '{"plans":[]}').plans as Array<{
+    notes?: string;
+  }>;
+  assert.equal(guest25.some((plan) => plan.notes === 'gnote overflow'), false);
 });

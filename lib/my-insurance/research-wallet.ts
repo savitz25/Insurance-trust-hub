@@ -102,6 +102,13 @@ export const MAX_DRUGS = 30;
 export const MAX_NOTES = 2000;
 export const WALLET_FULL_MESSAGE = 'Your wallet is full, remove one to add another';
 
+export type WalletMergeLeftover = {
+  plans: WalletSavedPlan[];
+  doctors: WalletSavedDoctor[];
+  drugs: WalletSavedDrug[];
+  notes: string;
+};
+
 export type WalletUnsyncedDelta = {
   plans: WalletSavedPlan[];
   planRemovals: string[];
@@ -255,10 +262,10 @@ function overlayUnsyncedRows<T>(
   removals: string[],
   identity: (row: T) => string,
   cap: number,
-): T[] {
+): { next: T[]; leftover: T[] } {
   const removed = new Set(removals);
   const next = cloud.filter((row) => !removed.has(identity(row)));
-  const seen = new Set(next.map(identity));
+  const leftover: T[] = [];
   for (const row of added) {
     const key = identity(row);
     if (!key || removed.has(key)) continue;
@@ -267,11 +274,60 @@ function overlayUnsyncedRows<T>(
       next[idx] = row;
       continue;
     }
-    if (next.length >= cap) continue;
-    seen.add(key);
+    if (next.length >= cap) {
+      leftover.push(row);
+      continue;
+    }
     next.push(row);
   }
-  return next.slice(0, cap);
+  return { next: next.slice(0, cap), leftover };
+}
+
+function emptyWalletLeftover(): WalletMergeLeftover {
+  return { plans: [], doctors: [], drugs: [], notes: '' };
+}
+
+function applyWalletUnsyncedDetailed(
+  cloud: ResearchWallet,
+  delta: WalletUnsyncedDelta | null | undefined,
+): { wallet: ResearchWallet; leftover: WalletMergeLeftover } {
+  if (!delta || walletUnsyncedIsEmpty(delta)) {
+    return { wallet: cloud, leftover: emptyWalletLeftover() };
+  }
+  const plans = overlayUnsyncedRows(cloud.plans, delta.plans, delta.planRemovals, planIdentity, MAX_PLANS);
+  const doctors = overlayUnsyncedRows(
+    cloud.doctors,
+    delta.doctors,
+    delta.doctorRemovals,
+    (row) => row.npi,
+    MAX_DOCTORS,
+  );
+  const drugs = overlayUnsyncedRows(
+    cloud.drugs,
+    delta.drugs,
+    delta.drugRemovals,
+    (row) => row.rxcui,
+    MAX_DRUGS,
+  );
+  return {
+    wallet: {
+      ...cloud,
+      plans: plans.next,
+      doctors: doctors.next,
+      drugs: drugs.next,
+      notes: delta.notesTouched ? delta.notes || '' : cloud.notes,
+      notesOwner: delta.notesTouched ? cloud.notesOwner : cloud.notesOwner,
+      preferences: delta.preferencesTouched
+        ? { ...cloud.preferences, ...delta.preferences }
+        : cloud.preferences,
+    },
+    leftover: {
+      plans: plans.leftover,
+      doctors: doctors.leftover,
+      drugs: drugs.leftover,
+      notes: '',
+    },
+  };
 }
 
 /** Apply this account's unsynced edits on top of the cloud copy. */
@@ -279,30 +335,7 @@ export function applyWalletUnsynced(
   cloud: ResearchWallet,
   delta: WalletUnsyncedDelta | null | undefined,
 ): ResearchWallet {
-  if (!delta || walletUnsyncedIsEmpty(delta)) return cloud;
-  return {
-    ...cloud,
-    plans: overlayUnsyncedRows(cloud.plans, delta.plans, delta.planRemovals, planIdentity, MAX_PLANS),
-    doctors: overlayUnsyncedRows(
-      cloud.doctors,
-      delta.doctors,
-      delta.doctorRemovals,
-      (row) => row.npi,
-      MAX_DOCTORS,
-    ),
-    drugs: overlayUnsyncedRows(
-      cloud.drugs,
-      delta.drugs,
-      delta.drugRemovals,
-      (row) => row.rxcui,
-      MAX_DRUGS,
-    ),
-    notes: delta.notesTouched ? delta.notes || '' : cloud.notes,
-    notesOwner: delta.notesTouched ? cloud.notesOwner : cloud.notesOwner,
-    preferences: delta.preferencesTouched
-      ? { ...cloud.preferences, ...delta.preferences }
-      : cloud.preferences,
-  };
+  return applyWalletUnsyncedDetailed(cloud, delta).wallet;
 }
 
 function recordWalletUnsyncedDiff(
@@ -600,13 +633,6 @@ export function joinWalletNotesUncut(accountNotes: string, extraNotes: string): 
   return `${account}\n${extra}`;
 }
 
-export type WalletMergeLeftover = {
-  plans: WalletSavedPlan[];
-  doctors: WalletSavedDoctor[];
-  drugs: WalletSavedDrug[];
-  notes: string;
-};
-
 /** Fold guest-key and overflow wallet rows into the cloud copy. */
 export function mergeSignedInWalletFromGuest(
   accountId: string,
@@ -622,8 +648,9 @@ export function mergeSignedInWalletFromGuest(
       ? normalizeWallet(cloudPayload)
       : null;
   const unsyncedDelta = loadWalletUnsynced(accountId);
-  const unsynced = applyWalletUnsynced(cloud ?? emptyWallet(), unsyncedDelta);
+  const unsyncedApplied = applyWalletUnsyncedDetailed(cloud ?? emptyWallet(), unsyncedDelta);
   const guestRaw = collectGuestWalletForAccount(accountId);
+  const parkedNotes = guestRaw?.notes || '';
   const guest = guestRaw
     ? {
         ...guestRaw,
@@ -636,23 +663,37 @@ export function mergeSignedInWalletFromGuest(
         drugs: guestRaw.drugs.filter(
           (row) => !unsyncedDelta?.drugRemovals.includes(row.rxcui),
         ),
-        // A later typed edit is last-write. Claimed guest notes stay in overflow
-        // and append only while that edit has not happened.
+        // A later typed edit is last-write. Parked notes stay in leftover
+        // until they fit in full.
         notes: unsyncedDelta?.notesTouched ? '' : guestRaw.notes,
       }
     : null;
   const fitted = fitGuestWalletIntoAccount(
-    unsynced,
-    guest ?? emptyGuestWallet(unsynced.updatedAt),
+    unsyncedApplied.wallet,
+    guest ?? emptyGuestWallet(unsyncedApplied.wallet.updatedAt),
     accountId,
   );
+  let wallet = fitted.wallet;
+  let leftoverNotes = fitted.leftover.notes;
+  if (unsyncedDelta?.notesTouched && parkedNotes) {
+    const roomMerge = appendGuestWalletNotesWithOverflow(wallet.notes, parkedNotes);
+    if (!roomMerge.overflowNotes) {
+      wallet = { ...wallet, notes: roomMerge.notes };
+      leftoverNotes = '';
+    } else {
+      leftoverNotes = parkedNotes;
+    }
+  }
+  const leftover: WalletMergeLeftover = {
+    plans: [...unsyncedApplied.leftover.plans, ...fitted.leftover.plans],
+    doctors: [...unsyncedApplied.leftover.doctors, ...fitted.leftover.doctors],
+    drugs: [...unsyncedApplied.leftover.drugs, ...fitted.leftover.drugs],
+    notes: leftoverNotes,
+  };
   const hasRows = Boolean(
-    fitted.wallet.plans.length ||
-      fitted.wallet.doctors.length ||
-      fitted.wallet.drugs.length ||
-      fitted.wallet.notes,
+    wallet.plans.length || wallet.doctors.length || wallet.drugs.length || wallet.notes,
   );
-  return { ...fitted, hasRows, hadCloud: Boolean(cloud) };
+  return { wallet, leftover, hasRows, hadCloud: Boolean(cloud) };
 }
 
 /** After the cloud write succeeds, park leftovers and strip guest-key rows. */
@@ -976,6 +1017,61 @@ export function walletCannotFitPlan(
   return wallet.plans.length >= MAX_PLANS;
 }
 
+export function walletHasPlan(
+  wallet: ResearchWallet,
+  plan: Pick<WalletSavedPlan, 'planId' | 'planYear'>,
+): boolean {
+  return wallet.plans.some((row) => row.planId === plan.planId && row.planYear === plan.planYear);
+}
+
+export function explorerSessionCannotFit(
+  wallet: ResearchWallet,
+  input: {
+    doctors?: Array<{ npi: string }>;
+    drugs?: Array<{ rxcui: string }>;
+  },
+): boolean {
+  const seenDoc = new Set(wallet.doctors.map((row) => row.npi));
+  let doctorCount = wallet.doctors.length;
+  for (const doc of input.doctors ?? []) {
+    const npi = doc.npi.replace(/\D/g, '');
+    if (!npi || npi.length !== 10 || seenDoc.has(npi)) continue;
+    if (doctorCount >= MAX_DOCTORS) return true;
+    seenDoc.add(npi);
+    doctorCount += 1;
+  }
+  const seenDrug = new Set(wallet.drugs.map((row) => row.rxcui));
+  let drugCount = wallet.drugs.length;
+  for (const drug of input.drugs ?? []) {
+    const rxcui = drug.rxcui.replace(/\D/g, '');
+    if (!rxcui || seenDrug.has(rxcui)) continue;
+    if (drugCount >= MAX_DRUGS) return true;
+    seenDrug.add(rxcui);
+    drugCount += 1;
+  }
+  return false;
+}
+
+export function walletHasExplorerSessionItems(
+  wallet: ResearchWallet,
+  input: {
+    doctors?: Array<{ npi: string }>;
+    drugs?: Array<{ rxcui: string }>;
+  },
+): boolean {
+  for (const doc of input.doctors ?? []) {
+    const npi = doc.npi.replace(/\D/g, '');
+    if (!npi || npi.length !== 10) continue;
+    if (!wallet.doctors.some((row) => row.npi === npi)) return false;
+  }
+  for (const drug of input.drugs ?? []) {
+    const rxcui = drug.rxcui.replace(/\D/g, '');
+    if (!rxcui) continue;
+    if (!wallet.drugs.some((row) => row.rxcui === rxcui)) return false;
+  }
+  return true;
+}
+
 export function walletPlanWouldExceedCap(
   plan: Pick<WalletSavedPlan, 'planId' | 'planYear'>,
 ): boolean {
@@ -1118,7 +1214,9 @@ export function saveExplorerSessionToWallet(input: {
   drugs?: Array<{ rxcui: string; name: string; strength?: string | null }>;
   customCare?: WalletPreferences['customCare'];
 }): ResearchWallet {
-  let w = loadResearchWallet();
+  const current = loadResearchWallet();
+  if (explorerSessionCannotFit(current, input)) return current;
+  let w = current;
   w = {
     ...w,
     preferences: {

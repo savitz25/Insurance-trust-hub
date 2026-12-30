@@ -314,10 +314,29 @@ export function saveState(state: MyInsuranceState): { ok: true } | { ok: false; 
   const next: MyInsuranceState = {
     version: 2,
     activePlanId: state.activePlanId,
-    plans: state.plans.slice(0, MAX_PLANS),
+    plans: state.plans,
     savedProviders,
     owner,
   };
+  if (isOpaqueAccountId(accountId)) {
+    if (next.plans.length > MAX_PLANS) {
+      pushAccountOverflow(accountId, { plans: next.plans.slice(MAX_PLANS) });
+      next.plans = next.plans.slice(0, MAX_PLANS);
+    } else if (next.plans.length < MAX_PLANS) {
+      const extraPlans = pullOverflowRows<CoveragePlan>(
+        accountId,
+        'plans',
+        MAX_PLANS - next.plans.length,
+        (row) => row.id,
+        new Set(next.plans.map((row) => row.id)),
+      );
+      if (extraPlans.length > 0) {
+        next.plans = [...next.plans, ...extraPlans];
+      }
+    }
+  } else {
+    next.plans = next.plans.slice(0, MAX_PLANS);
+  }
   if (isOpaqueAccountId(accountId)) {
     const plan =
       next.plans.find((p) => p.id === next.activePlanId) ?? next.plans[0];
@@ -1119,18 +1138,37 @@ export function planHasGuestDetails(plan: CoveragePlan): boolean {
   return hasLabel || hasFocus || hasLocation || hasNotes;
 }
 
+function coveragePlanDetailsKey(
+  plan: Pick<CoveragePlan, 'label' | 'notes' | 'location' | 'protectFocus'>,
+): string {
+  const loc = plan.location || {};
+  return JSON.stringify([
+    (plan.label || '').trim(),
+    (plan.notes || '').trim(),
+    loc.zip || '',
+    loc.state || '',
+    loc.city || '',
+    loc.label || '',
+    [...(plan.protectFocus || [])].slice().sort(),
+  ]);
+}
+
 function copyGuestPlansIntoAccount(
   accountState: MyInsuranceState,
   guestPlans: CoveragePlan[],
   accountId: string,
-): MyInsuranceState {
+): { state: MyInsuranceState; leftover: CoveragePlan[] } {
   const sources = guestPlans.filter(planHasGuestDetails);
-  if (sources.length === 0) return accountState;
+  if (sources.length === 0) return { state: accountState, leftover: [] };
   let plans = [...accountState.plans];
   let activePlanId = accountState.activePlanId;
+  const leftover: CoveragePlan[] = [];
   const ts = nowIso();
   for (const source of sources) {
-    if (plans.length >= MAX_PLANS) break;
+    if (plans.length >= MAX_PLANS) {
+      leftover.push(source);
+      continue;
+    }
     const next: CoveragePlan = {
       id: newId(),
       label: source.label,
@@ -1148,9 +1186,12 @@ function copyGuestPlansIntoAccount(
     if (!activePlanId) activePlanId = next.id;
   }
   return {
-    ...accountState,
-    plans: plans.slice(0, MAX_PLANS),
-    activePlanId,
+    state: {
+      ...accountState,
+      plans: plans.slice(0, MAX_PLANS),
+      activePlanId,
+    },
+    leftover,
   };
 }
 
@@ -1203,8 +1244,11 @@ export function claimImportedGuestStore(accountId: string): void {
     }
 
     let accountState = loadState();
+    let leftoverPlans: CoveragePlan[] = [];
     if (guestPlansEligible.length > 0) {
-      accountState = copyGuestPlansIntoAccount(accountState, guestPlansEligible, accountId);
+      const copied = copyGuestPlansIntoAccount(accountState, guestPlansEligible, accountId);
+      accountState = copied.state;
+      leftoverPlans = copied.leftover;
     }
     if (accountState.plans.length === 0) {
       createPlan({
@@ -1256,12 +1300,18 @@ export function claimImportedGuestStore(accountId: string): void {
       (row) => !confirmedSlugs.has(row.providerSlug),
     );
     const leftoverSnaps = claimedSnaps.filter((snap) => !confirmedSnapIds.has(snap.id));
-    if (leftoverProviders.length > 0 || leftoverSnaps.length > 0) {
+    if (leftoverProviders.length > 0 || leftoverSnaps.length > 0 || leftoverPlans.length > 0) {
       pushAccountOverflow(accountId, {
         providers: leftoverProviders,
         snapshots: leftoverSnaps,
+        plans: leftoverPlans.map((plan) => ({ ...plan, owner: accountId })),
       });
     }
+    const overflowPlans = loadAccountOverflow(accountId).plans as CoveragePlan[];
+    const confirmedPlanKeys = new Set([
+      ...confirmed.plans.map(coveragePlanDetailsKey),
+      ...overflowPlans.map(coveragePlanDetailsKey),
+    ]);
     const remainProviders = parsed.savedProviders.filter(
       (row) => !guestRowEligibleForAccountUpload(row, accountId),
     );
@@ -1274,7 +1324,8 @@ export function claimImportedGuestStore(accountId: string): void {
           const claimed =
             guestRowEligibleForAccountUpload({ owner: plan.owner }, accountId) ||
             (guestStoreEligible && planHasGuestDetails(plan));
-          return !claimed;
+          if (!claimed) return true;
+          return !confirmedPlanKeys.has(coveragePlanDetailsKey(plan));
         })
         .map((plan) => ({
           ...plan,

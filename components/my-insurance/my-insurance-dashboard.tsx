@@ -38,6 +38,7 @@ import {
   clearLocalAccountDrugBasket,
   loadLocalAccountDrugBasket,
 } from '@/lib/my-insurance/drug-basket-local';
+import { clearDrugBasketPrefetch } from '@/lib/my-insurance/drug-basket-prefetch';
 import { dashboardDataChoice } from '@/lib/my-insurance/dashboard-viewer';
 import { clearAccountPartition } from '@/lib/my-insurance/device-partition';
 import { handleInsuranceAuthIdentity } from '@/lib/my-insurance/account-tab';
@@ -598,6 +599,7 @@ function CloudDrugBasket({
                   }
                   const res = await deleteDrugBasketAction(bound.accountId);
                   if (res.ok) {
+                    clearDrugBasketPrefetch(bound.accountId);
                     clearLocalAccountDrugBasket();
                     setBasket(null);
                     toast.success('Basket removed');
@@ -643,6 +645,7 @@ function CloudDrugBasket({
                       }
                       const res = await removeDrugBasketItemAction(item.id, bound.accountId);
                       if (res.ok) {
+                        clearDrugBasketPrefetch(bound.accountId);
                         toast.success('Removed');
                         const next = await getDrugBasketAction();
                         if (next.ok && next.accountId === bound.accountId) {

@@ -55,6 +55,27 @@ globalThis.__mount = (page, initial = null) => {
         }}
       />
     ),
+    wbtn: (
+      <SaveResearchWalletButton
+        mode="plan"
+        plan={{
+          planId: 'NP',
+          planYear: 2026,
+          name: 'NewPlan',
+          issuerName: 'Issuer',
+          xrayPath: '/x',
+          source: 'x',
+        }}
+      />
+    ),
+    wsess: (
+      <SaveResearchWalletButton
+        mode="session"
+        zip="33101"
+        doctors={[{ npi: '4444444444', name: 'SessDoc' }]}
+        drugs={[]}
+      />
+    ),
   };
   r.render(
     <MyInsuranceProvider>

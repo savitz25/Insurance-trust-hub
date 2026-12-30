@@ -4,20 +4,15 @@ type BasketResult = Awaited<ReturnType<typeof getDrugBasketAction>>;
 
 let inflight: { accountId: string; promise: Promise<BasketResult> } | null = null;
 
-/** Queue the cloud list first so the prescription page does not wait behind guest import. */
-export function prefetchSignedInDrugBasket(accountId: string): Promise<BasketResult> {
-  if (inflight?.accountId === accountId) return inflight.promise;
-  inflight = { accountId, promise: getDrugBasketAction() };
-  return inflight.promise;
+/** Prefetch is a no-op so a later page load always reads the current cloud list. */
+export function prefetchSignedInDrugBasket(_accountId: string): Promise<BasketResult> {
+  inflight = null;
+  return Promise.resolve({ ok: false, error: 'prefetch unused' });
 }
 
-export function takeDrugBasketPrefetch(accountId: string): Promise<BasketResult> {
-  const promise =
-    inflight?.accountId === accountId
-      ? inflight.promise
-      : prefetchSignedInDrugBasket(accountId);
+export function takeDrugBasketPrefetch(_accountId: string): Promise<BasketResult> {
   inflight = null;
-  return promise;
+  return getDrugBasketAction();
 }
 
 export function clearDrugBasketPrefetch(accountId?: string | null): void {

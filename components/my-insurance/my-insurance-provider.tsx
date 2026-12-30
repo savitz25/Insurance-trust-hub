@@ -136,13 +136,25 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
   }, [user, rememberCloudSlugs]);
 
   const pendingInFlightRef = useRef(false);
+  const savedPendingSessionRef = useRef<string | null>(null);
 
   const executePending = useCallback(async () => {
-    if (pendingInFlightRef.current) return;
     const pending = peekPendingSaveAction();
     if (!pending) return;
     const firstAccount = pending.boundAccountId ?? captureAccountFlight().accountId;
     if (!firstAccount) return;
+    if (pending.type === 'research_session') {
+      const sessionKey = `${firstAccount}::${pending.payload.resumeHref || pending.payload.title || ''}`;
+      if (pending.payload.resumeHref) {
+        markImportAttemptCompleted(
+          localStorage,
+          sessionHrefFingerprint(firstAccount, pending.payload.resumeHref),
+        );
+      }
+      if (savedPendingSessionRef.current === sessionKey) return;
+      savedPendingSessionRef.current = sessionKey;
+    }
+    if (pendingInFlightRef.current) return;
     if (!pending.boundAccountId) {
       stashPendingSaveAction({ ...pending, boundAccountId: firstAccount });
     }
@@ -211,15 +223,14 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       }
 
       if (pending.type === 'research_session') {
-        const hrefFp = pending.payload.resumeHref
-          ? sessionHrefFingerprint(bound.accountId, pending.payload.resumeHref)
-          : '';
         const res = await saveResearchSessionAction(pending.payload, { sendEmail: true }, bound.accountId);
         if (res.ok) {
           consumePendingSaveAction();
-          if (hrefFp) markImportAttemptCompleted(localStorage, hrefFp);
           toast.success('Research session saved to Insurance HQ');
-        } else toast.error(res.error);
+        } else {
+          savedPendingSessionRef.current = null;
+          toast.error(res.error);
+        }
         return;
       }
 
@@ -599,6 +610,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       if (event === 'SIGNED_OUT') {
         handleInsuranceAuthIdentity(null);
         clearDrugBasketPrefetch();
+        savedPendingSessionRef.current = null;
         setUser(null);
         rememberCloudSlugs(null, []);
         setSavedProviderSlugs(new Set(localProviderSlugs()));
@@ -699,6 +711,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       signOutLocal: async () => {
         handleInsuranceAuthIdentity(null);
         clearDrugBasketPrefetch();
+        savedPendingSessionRef.current = null;
         const supabase = createBrowserSupabaseClient();
         await supabase?.auth.signOut();
         setUser(null);
