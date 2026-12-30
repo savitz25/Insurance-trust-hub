@@ -1,4 +1,5 @@
 import type { InsuranceResearchQuery, RecoveryAction } from "./contract";
+import { resolveAllPlaceCodes } from "./us-cities";
 export const OFFICIAL_RECOVERY = {
   FL: {
     agency: "Florida Department of Financial Services",
@@ -69,10 +70,21 @@ export const STATE_RESEARCH: Record<string, string> = {
   ID: "/idaho",
   WV: "/west-virginia",
 };
+function recoveryState(q: InsuranceResearchQuery): string | undefined {
+  if (q.jurisdiction?.state) return q.jurisdiction.state;
+  const fromCondition = q.conditions?.find((c) =>
+    /jurisdiction|territory|geography|location/.test(c.meaning),
+  )?.value;
+  if (fromCondition && STATE_RESEARCH[fromCondition]) return fromCondition;
+  const fromConditionCode = q.conditions?.map((c) => c.value).find((value) => STATE_RESEARCH[value]);
+  if (fromConditionCode) return fromConditionCode;
+  const fromName = resolveAllPlaceCodes(q.nameQuery ?? "")[0];
+  if (fromName && STATE_RESEARCH[fromName]) return fromName;
+  return undefined;
+}
+
 export function recoveryFor(q: InsuranceResearchQuery): RecoveryAction[] {
-  const state =
-    q.jurisdiction?.state ??
-    q.conditions?.find((c) => /jurisdiction|territory/.test(c.meaning))?.value;
+  const state = recoveryState(q);
   const out: RecoveryAction[] = [];
   if (q.conditions?.some((c) => /service territory/.test(c.meaning))) {
     if (
@@ -128,17 +140,46 @@ export function recoveryFor(q: InsuranceResearchQuery): RecoveryAction[] {
     }
   }
 
-  if (state && STATE_RESEARCH[state])
+  const pushInternal = (
+    label: string,
+    destination: string,
+    reason: string,
+    establishes: string,
+    doesNotEstablish: string,
+  ) => {
+    if (out.some((action) => action.destination === destination)) return;
     out.push({
       type: "INTERNAL_RESEARCH",
-      label: `Open ${state} ${q.entityClass ?? "insurance"} research`,
-      destination: STATE_RESEARCH[state]!,
-      reason: "Existing jurisdiction-specific research and source limitations.",
-      establishes:
-        "Only the published state evidence and class-specific capabilities described there.",
-      doesNotEstablish:
-        "A complete roster, current authority, appointment or service territory.",
+      label,
+      destination,
+      reason,
+      establishes,
+      doesNotEstablish,
     });
+  };
+
+  if (state && STATE_RESEARCH[state])
+    pushInternal(
+      `Open ${state} ${q.entityClass ?? "insurance"} research`,
+      STATE_RESEARCH[state]!,
+      "Existing jurisdiction-specific research and source limitations.",
+      "Only the published state evidence and class-specific capabilities described there.",
+      "A complete roster, current authority, appointment or service territory.",
+    );
+  pushInternal(
+    "Browse published insurers",
+    "/insurers",
+    "Published Wave-1 legal-insurer profiles are a bounded public cohort, not a complete national census.",
+    "Access to published insurer research pages.",
+    "A complete authorized-company roster, appointment, or product availability.",
+  );
+  pushInternal(
+    "Browse the public directory",
+    "/directory",
+    "Verified public-directory listings are a separate grain from the regulatory identity graph.",
+    "Access to published agency directory listings.",
+    "Canonical identity, licensure, appointment, or service territory.",
+  );
   if (state === 'MI') {
     const url = q.entityClass === 'agency'
       ? 'https://difs.state.mi.us/locators?searchtype=InsAgency'
@@ -153,7 +194,6 @@ export function recoveryFor(q: InsuranceResearchQuery): RecoveryAction[] {
       establishes: 'A live DIFS verification path.',
       doesNotEstablish: 'This Ask response did not perform a live license-status check.',
     });
-    return out;
   }
   const official =
     q.entityClass !== "insurer" && state && state in OFFICIAL_RECOVERY
@@ -169,5 +209,17 @@ export function recoveryFor(q: InsuranceResearchQuery): RecoveryAction[] {
     doesNotEstablish:
       "Providing this link is not a live status check or proof of authorization.",
   });
+  if (official !== OFFICIAL_RECOVERY.US) {
+    out.push({
+      type: "OFFICIAL_SOURCE",
+      label: `Official ${OFFICIAL_RECOVERY.US.agency} research`,
+      destination: OFFICIAL_RECOVERY.US.url,
+      reason: OFFICIAL_RECOVERY.US.purpose,
+      establishes:
+        "Access to official research; enter the supplied identifier or name and inspect its class.",
+      doesNotEstablish:
+        "Providing this link is not a live status check or proof of authorization.",
+    });
+  }
   return out;
 }

@@ -4,6 +4,7 @@ import { ASK_DEFINITIONS, INSURANCE_ASK_PAGE_SIZE } from '@/lib/insurance-ask/co
 import type { AskCard, InsuranceAskResult } from '@/lib/insurance-ask/execute';
 import { AskResultCardShell } from '@/components/ask-result-card';
 import { SearchSubmitListener } from '@/components/analytics/search-submit-listener';
+import { SaveProviderButtonLazy } from '@/components/my-insurance/save-provider-button-lazy';
 
 function href(q: string, page?: number) {
   const params = new URLSearchParams({ q });
@@ -25,12 +26,17 @@ function profileLabel(row: AskCard): string {
 }
 
 /** Resting line only. The full whyMatched sentence stays in the match disclosure. */
-function restingMatchLine(row: AskCard): string | null {
+function restingMatchLine(
+  row: AskCard,
+  queriedIdentifier?: InsuranceAskResult['parsed']['query']['identifier'],
+): string | null {
   const field = row.matchEvidence?.field;
   const named = field === 'legal_name' || field === 'display_name' || field === 'canonical_legal_name';
   if (!named) return null;
-  if (row.npn) return 'Matched by company name and NPN.';
-  if (row.naicCode) return 'Matched by company name and NAIC company code.';
+  if (queriedIdentifier?.type === 'npn' && row.npn) return 'Matched by company name and NPN.';
+  if (queriedIdentifier?.type === 'naic_company_code' && row.naicCode) {
+    return 'Matched by company name and NAIC company code.';
+  }
   return 'Matched by company name.';
 }
 
@@ -61,13 +67,73 @@ export function isResolvedSimpleNameIdentity(result: InsuranceAskResult): boolea
 }
 
 const controlClass = 'pointer-events-auto';
+const PROVIDER_HREF_PREFIX = '/providers/';
 
-function AskResultCard({ row }: { row: AskCard }) {
-  const matchLine = restingMatchLine(row);
+function resultsSummary(result: InsuranceAskResult): string | null {
+  const insurerCount = result.counts.find((row) => /insurer/i.test(row.label));
+  const agencyCount = result.counts.find((row) => /agenc/i.test(row.label));
+  if (insurerCount && agencyCount) {
+    return `${insurerCount.value.toLocaleString('en-US')} matching insurers · ${agencyCount.value.toLocaleString('en-US')} matching agencies.`;
+  }
+  if (result.results.length) {
+    const total = result.pagination.total || result.results.length;
+    const noun =
+      result.entityClass === 'insurer'
+        ? 'insurers'
+        : result.entityClass === 'person'
+          ? 'producers'
+          : result.entityClass === 'agency'
+            ? 'agencies'
+            : 'research identities';
+    return `${total.toLocaleString('en-US')} matching ${noun}.`;
+  }
+  if (result.counts.length) {
+    return result.counts
+      .map((row) => `${row.label}: ${row.value.toLocaleString('en-US')}`)
+      .join(' · ');
+  }
+  return null;
+}
+
+function broadenedClassNote(result: InsuranceAskResult): string | null {
+  return (
+    result.limitations.find((item) =>
+      /These are insurance agencies, not |NOT specific to |broader, not local|BROADER NATIONAL RESULT|NOT a legal insurer|NOT individual/i.test(
+        item,
+      ),
+    ) ?? null
+  );
+}
+
+function AskResultCard({
+  row,
+  queriedIdentifier,
+}: {
+  row: AskCard;
+  queriedIdentifier?: InsuranceAskResult['parsed']['query']['identifier'];
+}) {
+  const matchLine = restingMatchLine(row, queriedIdentifier);
+  const providerHref = row.href?.startsWith(PROVIDER_HREF_PREFIX) ? row.href : null;
+  const providerSlug = providerHref ? providerHref.slice(PROVIDER_HREF_PREFIX.length) : '';
+  const unlinkedAgency = row.entityClass === 'agency' && !row.href;
   return (
     <AskResultCardShell href={row.href}>
       <div className="min-w-0">
-        <h3 className="text-lg font-semibold leading-snug text-[#0A2540] [overflow-wrap:anywhere] sm:text-xl">{row.displayName}</h3>
+        <h3 className="text-lg font-semibold leading-snug text-[#0A2540] [overflow-wrap:anywhere] sm:text-xl">
+          {row.href ? (
+            <Link
+              href={row.href}
+              prefetch={false}
+              data-card-control
+              data-specialist-event="profile_open"
+              className={`${controlClass} underline-offset-2 hover:underline`}
+            >
+              {row.displayName}
+            </Link>
+          ) : (
+            row.displayName
+          )}
+        </h3>
         <p className="mt-1 text-sm font-medium text-[#0284C7]">{classLabel(row.entityClass)}</p>
       </div>
       {row.recordedPlace ? <p className="mt-1 text-sm text-[#1E293B]">{row.recordedPlace}</p> : null}
@@ -127,7 +193,7 @@ function AskResultCard({ row }: { row: AskCard }) {
         </p>
       ) : null}
       {matchLine ? <p data-ask-match-line className="mt-3 text-sm text-slate-500">{matchLine}</p> : null}
-      {row.href || row.selectionHref ? (
+      {row.href || row.selectionHref || unlinkedAgency ? (
         <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
           {row.href ? (
             <Link
@@ -139,10 +205,26 @@ function AskResultCard({ row }: { row: AskCard }) {
               {profileLabel(row)}
             </Link>
           ) : null}
+          {providerHref ? (
+            <div data-card-control className="pointer-events-auto">
+              <SaveProviderButtonLazy
+                providerSlug={providerSlug}
+                providerName={row.displayName}
+                licenseSummary={row.licenseNumber ? `License ${row.licenseNumber}` : undefined}
+                lines={row.loas}
+                defaultStatus="shortlisted"
+                compact
+                className="min-h-11"
+              />
+            </div>
+          ) : null}
           {row.selectionHref ? (
             <Link href={row.selectionHref} data-card-control className={`${controlClass} inline-flex min-h-11 items-center justify-center text-sm font-medium text-slate-600 underline decoration-slate-300 underline-offset-4`}>
               Select this identity and continue
             </Link>
+          ) : null}
+          {unlinkedAgency ? (
+            <p className="text-sm text-slate-500">No public profile available</p>
           ) : null}
         </div>
       ) : null}
@@ -176,58 +258,11 @@ export function AskInsuranceResultView({ result }: { result: InsuranceAskResult 
   const q = result.parsed.query;
   const def = q.definitionId ? ASK_DEFINITIONS[q.definitionId] : undefined;
   const resolvedName = isResolvedSimpleNameIdentity(result);
+  const summary = resultsSummary(result);
+  const broadenNote = broadenedClassNote(result);
 
   return (
     <div className="min-w-0 space-y-8 [overflow-wrap:anywhere]">
-      {resolvedName ? null : (
-        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-6">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#0284C7]">
-            We interpreted your question as
-          </p>
-          <dl className="mt-4 grid gap-3 sm:grid-cols-2">
-            {result.parsed.interpretation.map((row) => (
-              <div key={`${row.label}-${row.value}`}>
-                <dt className="text-xs uppercase text-[#1E293B]">{row.label}</dt>
-                <dd className="text-base font-semibold text-[#0A2540]">{row.value}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className="mt-4 flex flex-wrap gap-2" aria-label="Interpreted research criteria">
-            {result.parsed.interpretation.filter((row) => !['Mode', 'Sort'].includes(row.label)).map((row) => (
-              <span key={`criterion-${row.label}-${row.value}`} className="inline-flex min-h-11 max-w-full items-center rounded-full border border-sky-200 px-3 text-sm text-sky-800 [overflow-wrap:anywhere]">{row.label}: {row.value}</span>
-            ))}
-          </div>
-          <p className="mt-3 text-sm text-[#1E293B]">
-            Parsing and regulatory execution stay separate. Credential jurisdiction is not service territory.
-          </p>
-          <form action="/ask" method="get" className="mt-4 flex flex-col gap-2 sm:flex-row">
-            <SearchSubmitListener surface="ask" />
-            <label htmlFor="ask-edit" className="sr-only">
-              Change interpretation
-            </label>
-            {Object.entries(q.requestOptions ?? {}).filter(([k])=>!['selected','zip'].includes(k)).map(([k,v])=><input key={k} type="hidden" name={k} value={v} />)}
-            <input
-              maxLength={180}
-              id="ask-edit"
-              name="q"
-              defaultValue={result.queryText}
-              data-ph-mask=""
-              className="ph-no-capture min-h-11 min-w-0 flex-1 rounded-xl border border-[#E2E8F0] px-3 text-sm text-[#0A2540]"
-            />
-            <button type="submit" className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[#0A2540] px-4 text-sm font-semibold text-white">
-              Change interpretation
-            </button>
-          </form>
-        </section>
-      )}
-
-      {resolvedName ? null : (
-        <section className="rounded-2xl border border-sky-200 bg-sky-50 p-4" aria-label="Research coverage">
-          <p className="font-semibold text-[#0A2540]">Coverage: {result.coverageState}</p>
-          <p className="mt-1 text-sm text-slate-700">Unavailable or incomplete data is never converted into a zero or a clean-history claim.</p>
-        </section>
-      )}
-
       {q.refinement === 'zip' ? <section className="rounded-2xl border bg-white p-5"><h2 className="text-xl font-semibold">Enter a ZIP for directory research</h2><p className="mt-2" data-ph-mask="">Requested location: {q.directoryContext?.requestedLocation}. We do not use device location or guess a ZIP.</p><form action="/ask" method="get" className="mt-4 flex flex-wrap gap-3"><SearchSubmitListener surface="ask_zip" /><input type="hidden" name="q" value={result.queryText} className="ph-no-capture" data-ph-mask="" />{Object.entries(q.requestOptions??{}).filter(([k])=>!['zip','selected'].includes(k)).map(([k,v])=><input key={k} type="hidden" name={k} value={v}/>)}<label htmlFor="directory-zip" className="grid gap-1">Five-digit ZIP<input id="directory-zip" name="zip" inputMode="numeric" pattern="[0-9]{5}" maxLength={5} required className="min-h-11 min-w-0 rounded border px-3"/></label><button className="min-h-11 rounded bg-sky-900 px-4 text-white">Apply ZIP</button></form></section> : null}
       {q.conditions?.length ? <section className="rounded-2xl border bg-white p-5"><h2 className="font-semibold">Additional requested conditions</h2><ul>{q.conditions.map((c,i)=><li key={i}>{c.meaning}: {c.value} ? {c.outcome}. Identity resolution does not establish this condition.</li>)}</ul></section>:null}
       {q.directoryContext?.unresolvedConditions.map(x=><p key={x} className="rounded-xl bg-amber-50 p-4">{x}</p>)}
@@ -272,36 +307,18 @@ export function AskInsuranceResultView({ result }: { result: InsuranceAskResult 
         </section>
       ) : null}
 
-      {!resolvedName && result.counts.length && q.mode !== 'fail_closed' ? (
-        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5">
-          <h2 className="text-2xl font-semibold text-[#0A2540]">Count</h2>
-          <ul className="mt-4 divide-y divide-[#E2E8F0]">
-            {result.counts.map((row) => (
-              <li key={row.label} className="flex flex-col gap-1 py-3 sm:flex-row sm:justify-between">
-                <span className="text-sm text-[#0A2540]">{row.label}</span>
-                <span className="font-semibold tabular-nums text-[#0A2540]">{row.value.toLocaleString('en-US')}</span>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-3 text-xs text-[#1E293B]">{result.counts[0]?.grain}</p>
-        </section>
-      ) : null}
-
-      {q.mode !== 'fail_closed' && q.mode !== 'directory' && !def && !result.results.length && !result.counts.length ? (
-        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5">
-          <h2 className="text-2xl font-semibold text-[#0A2540]">No matching research identities in this extract</h2>
-          <p className="mt-3 text-sm leading-relaxed text-[#1E293B]">
-            Absence is not a clean record, not unlicensed, and not a ranking. The interpretation above is what Ask
-            executed.
-          </p>
-        </section>
+      {summary || broadenNote ? (
+        <div className="space-y-2">
+          {summary ? <p className="text-sm font-medium text-[#0A2540]">{summary}</p> : null}
+          {broadenNote ? <p className="text-sm text-[#1E293B]">{broadenNote}</p> : null}
+        </div>
       ) : null}
 
       {result.results.length ? (
         <ol className="grid list-none gap-4">
           {result.results.map((row) => (
             <li key={`${row.entityId}:${row.evidenceFamily ?? ''}:${row.planYear ?? ''}:${row.sourceObservedAt ?? ''}`} className="min-w-0">
-              <AskResultCard row={row} />
+              <AskResultCard row={row} queriedIdentifier={q.identifier} />
             </li>
           ))}
         </ol>
@@ -342,6 +359,80 @@ export function AskInsuranceResultView({ result }: { result: InsuranceAskResult 
           </p>
         </nav>
       ) : null}
+
+      {q.mode !== 'fail_closed' && q.mode !== 'directory' && !def && !result.results.length && !result.counts.length ? (
+        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5">
+          <h2 className="text-2xl font-semibold text-[#0A2540]">No matching research identities in this extract</h2>
+          <p className="mt-3 text-sm leading-relaxed text-[#1E293B]">
+            Absence is not a clean record, not unlicensed, and not a ranking. Open research details below for the interpretation Ask executed.
+          </p>
+        </section>
+      ) : null}
+
+      {resolvedName ? null : (
+        <details className="rounded-2xl border border-[#E2E8F0] bg-white p-5">
+          <summary className="min-h-11 cursor-pointer font-semibold text-[#0A2540]">Research details: interpretation, coverage, and counts</summary>
+          <section className="mt-4 border-t border-[#E2E8F0] pt-4">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#0284C7]">
+              We interpreted your question as
+            </p>
+            <dl className="mt-4 grid gap-3 sm:grid-cols-2">
+              {result.parsed.interpretation.map((row) => (
+                <div key={`${row.label}-${row.value}`}>
+                  <dt className="text-xs uppercase text-[#1E293B]">{row.label}</dt>
+                  <dd className="text-base font-semibold text-[#0A2540]">{row.value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="mt-4 flex flex-wrap gap-2" aria-label="Interpreted research criteria">
+              {result.parsed.interpretation.filter((row) => !['Mode', 'Sort'].includes(row.label)).map((row) => (
+                <span key={`criterion-${row.label}-${row.value}`} className="inline-flex min-h-11 max-w-full items-center rounded-full border border-sky-200 px-3 text-sm text-sky-800 [overflow-wrap:anywhere]">{row.label}: {row.value}</span>
+              ))}
+            </div>
+            <p className="mt-3 text-sm text-[#1E293B]">
+              Parsing and regulatory execution stay separate. Credential jurisdiction is not service territory.
+            </p>
+            <form action="/ask" method="get" className="mt-4 flex flex-col gap-2 sm:flex-row">
+              <SearchSubmitListener surface="ask" />
+              <label htmlFor="ask-edit" className="sr-only">
+                Change interpretation
+              </label>
+              {Object.entries(q.requestOptions ?? {}).filter(([k])=>!['selected','zip'].includes(k)).map(([k,v])=><input key={k} type="hidden" name={k} value={v} />)}
+              <input
+                maxLength={180}
+                id="ask-edit"
+                name="q"
+                defaultValue={result.queryText}
+                data-ph-mask=""
+                className="ph-no-capture min-h-11 min-w-0 flex-1 rounded-xl border border-[#E2E8F0] px-3 text-sm text-[#0A2540]"
+              />
+              <button type="submit" className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[#0A2540] px-4 text-sm font-semibold text-white">
+                Change interpretation
+              </button>
+            </form>
+          </section>
+          <section className="mt-4 rounded-2xl border border-sky-200 bg-sky-50 p-4" aria-label="Research coverage">
+            <p className="font-semibold text-[#0A2540]">Coverage: {result.coverageState}</p>
+            <p className="mt-1 text-sm text-slate-700">Unavailable or incomplete data is never converted into a zero or a clean-history claim.</p>
+          </section>
+          {result.counts.length && q.mode !== 'fail_closed' ? (
+            <section className="mt-4 rounded-2xl border border-[#E2E8F0] bg-white p-5">
+              <h2 className="text-2xl font-semibold text-[#0A2540]">Count</h2>
+              <ul className="mt-4 divide-y divide-[#E2E8F0]">
+                {result.counts.map((row) => (
+                  <li key={row.label} className="flex flex-col gap-1 py-3 sm:flex-row sm:justify-between">
+                    <span className="text-sm text-[#0A2540]">{row.label}</span>
+                    <span className="font-semibold tabular-nums text-[#0A2540]">{row.value.toLocaleString('en-US')}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-3 text-xs text-[#1E293B]">
+                {[...new Set(result.counts.map((row) => row.grain).filter(Boolean))].join(' · ')}
+              </p>
+            </section>
+          ) : null}
+        </details>
+      )}
 
       {result.recoveryActions?.length ? <section className="rounded-2xl border bg-white p-5"><h2 className="text-xl font-semibold">What you can do next</h2><ul className="mt-3 space-y-4">{result.recoveryActions.map(action=><li key={action.destination}><a href={action.destination} className="inline-flex min-h-11 items-center font-semibold text-sky-800">{action.label}</a><p>{action.reason}</p><p className="text-sm">{action.establishes} {action.doesNotEstablish}</p></li>)}</ul></section>:null}
       <details className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-5">

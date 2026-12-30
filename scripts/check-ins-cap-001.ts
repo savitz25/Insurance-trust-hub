@@ -67,6 +67,8 @@ async function main() {
   // end-to-end. This script deliberately runs with no DB configured, so the clarification-code
   // assertion below is kept on a phrase with NO recognized category word at all (agency/person/
   // insurer/broker/provider), which still cannot resolve a class and stays a DB-free 422.
+  // INS-UX-NAV-SEARCH-001-FIX-002: "insurance in Florida" is class-ambiguous geography, not a
+  // state-named brand. A 503 here means the brand-name branch sent it to the DB.
   const ambiguous = await executeSpecialistV2({ query: 'insurance in Florida' });
   assert.equal(ambiguous.status, 422);
   assert.equal(ambiguous.body.error?.code, 'entity_class_clarification_required');
