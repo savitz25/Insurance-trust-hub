@@ -6,6 +6,7 @@ import { resolveInsuranceProviderIdentity } from '@/lib/my-insurance/parent-adap
 import { productionParentGate, releaseAdmits } from '@/lib/my-insurance/production-gate';
 import { productionHandoffDeps, stageProductionHandoff, stageSignedParentHandoff } from '@/lib/my-insurance/signed-handoff';
 import type { HandoffIntent } from '@/lib/my-insurance/handoff-form';
+import { isInsurerSaveKey } from '@/lib/my-insurance/saved-keys';
 
 export type InsuranceParentHandoffActionResult =
   | { ok: true; mode: 'device'; pending: PendingParentSync }
@@ -39,6 +40,9 @@ export async function prepareInsuranceParentHandoffAction(input: {
   const slug = input.providerSlug?.trim() ?? '';
   if (!slug || (input.intent !== 'save' && input.intent !== 'unsave')) {
     return { ok: false, reason: 'unresolved' };
+  }
+  if (isInsurerSaveKey(slug)) {
+    return { ok: false, reason: 'insurer_skip' };
   }
   if (input.pageOpen !== true) {
     return { ok: false, reason: 'page_closed' };

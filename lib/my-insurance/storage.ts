@@ -49,6 +49,7 @@ import {
   providersOnPlan,
   SHORTLIST_CAP,
 } from '@/lib/my-insurance/shortlist-rules';
+import { isInsurerSaveKey, savedProfilePath } from '@/lib/my-insurance/saved-keys';
 
 export const MAX_SAVED_PROVIDERS = 80;
 const MAX_PLANS = 25;
@@ -88,7 +89,9 @@ function normalizeProvider(p: SavedProvider): SavedProvider {
     ...p,
     providerSlug: String(p.providerSlug || ''),
     providerName: String(p.providerName || p.providerSlug || 'Provider'),
-    profilePath: p.profilePath || `/providers/${p.providerSlug}`,
+    profilePath: isInsurerSaveKey(p.providerSlug)
+      ? savedProfilePath(p.providerSlug)
+      : p.profilePath || savedProfilePath(p.providerSlug),
     savedAt,
     updatedAt: p.updatedAt || savedAt,
     status,

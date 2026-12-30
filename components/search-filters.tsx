@@ -1,10 +1,11 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useTransition } from 'react';
-import { Search, SlidersHorizontal } from 'lucide-react';
+import { useCallback, useEffect, useState, useTransition } from 'react';
+import { Search, SlidersHorizontal, X } from 'lucide-react';
 import { INSURANCE_TYPES, SPECIALTIES, US_STATES } from '@/lib/constants';
 import { DIRECTORY_SPECIALTIES } from '@/lib/directory/params';
+import { resolveDirectoryZip } from '@/lib/directory/zip-geo';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -25,12 +26,22 @@ export function SearchFilters({ className }: SearchFiltersProps) {
   const [isPending, startTransition] = useTransition();
 
   const query = searchParams.get('q') ?? '';
-  const state = searchParams.get('state') ?? '';
+  const zipParam = searchParams.get('zip') ?? '';
+  const zipGeo = resolveDirectoryZip(zipParam);
+  const inferredZipState = zipGeo?.stateCode ?? '';
+  const urlState = searchParams.get('state') ?? '';
   const insuranceType = searchParams.get('type') ?? '';
   const specialty = searchParams.get('specialty') ?? '';
   const verifiedOnly = searchParams.get('verified') !== 'false';
   const hasAppointments = searchParams.get('appointments') === 'true';
   const minRating = searchParams.get('minRating') ?? '';
+  const effectiveState = urlState || inferredZipState;
+  const [selectedState, setSelectedState] = useState(effectiveState);
+
+  useEffect(() => {
+    setSelectedState(effectiveState);
+  }, [effectiveState]);
+  const state = selectedState;
 
   const updateParams = useCallback(
     (updates: Record<string, string | null>) => {
@@ -52,14 +63,19 @@ export function SearchFilters({ className }: SearchFiltersProps) {
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
-    const nextState = (formData.get('state') as string) || null;
+    const nextQ = ((formData.get('q') as string) || '').trim() || null;
+    const nextState = selectedState || (formData.get('state') as string) || null;
+    const incompatibleState = Boolean(
+      zipParam && inferredZipState && nextState && nextState !== inferredZipState
+    );
+    const clearZip = Boolean(nextQ) || incompatibleState;
     captureTrustEvent(TRUSTHUB_EVENTS.SEARCH_SUBMITTED, {
       surface: 'directory',
       success: true,
       state: stateCode(nextState),
     });
     updateParams({
-      q: (formData.get('q') as string) || null,
+      q: nextQ,
       state: nextState,
       type: (formData.get('type') as string) || null,
       specialty: (formData.get('specialty') as string) || null,
@@ -67,6 +83,7 @@ export function SearchFilters({ className }: SearchFiltersProps) {
       verified: 'true',
       appointments:
         nextState === 'FL' && formData.get('appointments') === 'on' ? 'true' : null,
+      zip: clearZip ? null : zipParam || null,
       page: null,
     });
   }
@@ -101,12 +118,32 @@ export function SearchFilters({ className }: SearchFiltersProps) {
         />
       </div>
 
+      {zipParam ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-muted-foreground">Active ZIP</span>
+          <button
+            type="button"
+            onClick={() => updateParams({ zip: null, page: null })}
+            className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[#0284C7]/40 bg-[#E0F2FE] px-3 py-1 text-xs font-semibold text-[#0A2540]"
+            aria-label={`Remove ZIP ${zipParam} filter`}
+          >
+            ZIP {zipParam}
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+
       <div className="grid sm:grid-cols-2 gap-3">
         <div>
           <Label htmlFor="filter-state" className="text-xs text-muted-foreground mb-1.5 block">
             State
           </Label>
-          <Select id="filter-state" name="state" defaultValue={state}>
+          <Select
+            id="filter-state"
+            name="state"
+            value={selectedState}
+            onChange={(e) => setSelectedState(e.target.value)}
+          >
             <option value="">All verified</option>
             <optgroup label="Verified inventory">
               <option value="FL">Florida</option>

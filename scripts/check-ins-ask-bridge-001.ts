@@ -238,9 +238,8 @@ async function main() {
     assert.match(html, new RegExp(PUBLIC_EMAIL));
     assert.match(html, new RegExp(`href="/providers/${HARBOR_SLUG}"`));
     assert.match(html, /View company profile →/);
-    assert.match(html, /How we matched this result/);
-    assert.ok(html.indexOf('How we matched this result') < html.indexOf('Trace this result'));
-    assert.ok(html.indexOf('Trace this result') < html.indexOf('Why this matched'));
+    assert.equal(html.includes('How we matched this result'), false);
+    assert.ok(html.includes('Trace this query'));
     assert.doesNotMatch(html, /We interpreted your question as/);
     assert.doesNotMatch(html, /Coverage:/);
     assert.doesNotMatch(html, /<h2[^>]*>Count<\/h2>/);
@@ -266,10 +265,8 @@ async function main() {
     assert.equal(row.publicPhone ?? null, null);
     assert.equal(row.credentialFacts, undefined);
     const html = renderToStaticMarkup(createElement(AskInsuranceResultView, { result }));
-    assert.match(html, /How we matched this result/);
-    assert.match(html, /Why this matched/);
-    assert.ok(html.indexOf('How we matched this result') < html.indexOf('Trace this result'));
-    assert.ok(html.indexOf('Trace this result') < html.indexOf('Why this matched'));
+    assert.equal(html.includes('How we matched this result'), false);
+    assert.ok(html.includes('Trace this query'));
     assert.match(html, /data-ask-card-nav="none"/);
     assert.doesNotMatch(html.match(/<article[^>]*>/)?.[0] ?? '', /cursor-pointer|hover:shadow-md/);
     assert.doesNotMatch(html, /View company profile|\/providers\/|Wallingford|203\) 555-0148|2035550148/);

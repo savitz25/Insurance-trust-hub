@@ -5,6 +5,7 @@ import { AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import type { LicenseFreshnessItem } from '@/lib/my-insurance/types';
+import { savedProfilePath } from '@/lib/my-insurance/saved-keys';
 
 export function FreshnessAttention({ items }: { items: LicenseFreshnessItem[] }) {
   return (
@@ -40,7 +41,7 @@ export function FreshnessAttention({ items }: { items: LicenseFreshnessItem[] })
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button asChild size="sm" variant="outline">
-                  <Link href={`/providers/${item.providerSlug}`}>Open profile</Link>
+                  <Link href={savedProfilePath(item.providerSlug)}>Open profile</Link>
                 </Button>
                 {item.regulatorLookupUrl ? (
                   <Button asChild size="sm" variant="ghost">

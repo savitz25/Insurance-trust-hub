@@ -6,6 +6,7 @@ import {
   isResendConfigured as isResendKeyConfigured,
   transactionalFromAddress,
 } from '@/lib/email/routing';
+import { savedProfileOriginPath } from '@/lib/my-insurance/saved-keys';
 
 
 /**
@@ -326,7 +327,7 @@ export async function sendSavedProviderEmail(params: {
   providerName: string;
   providerSlug: string;
 }): Promise<boolean> {
-  const profile = `${PRODUCTION_SITE_ORIGIN}/providers/${params.providerSlug}`;
+  const profile = savedProfileOriginPath(PRODUCTION_SITE_ORIGIN, params.providerSlug);
   const hq = `${PRODUCTION_SITE_ORIGIN}/my-insurance`;
   const name = escapeHtml(params.providerName);
   const html = buildEmailHtml({
@@ -519,7 +520,7 @@ export async function sendComparisonSummaryEmail(params: {
       (p, i) =>
         `<tr><td style="padding:8px 0;border-bottom:1px solid ${BRAND.border};font-size:14px;">
           ${i + 1}. <strong style="color:${BRAND.ink};">${escapeHtml(p.name)}</strong>
-          <br/><a href="${PRODUCTION_SITE_ORIGIN}/providers/${escapeHtml(p.slug)}" style="color:${BRAND.primary};font-size:12px;">View profile</a>
+          <br/><a href="${savedProfileOriginPath(PRODUCTION_SITE_ORIGIN, p.slug)}" style="color:${BRAND.primary};font-size:12px;">View profile</a>
         </td></tr>`
     )
     .join('');
@@ -563,7 +564,7 @@ export async function sendReviewSubmittedEmail(params: {
   status: string;
 }): Promise<boolean> {
   const hq = `${PRODUCTION_SITE_ORIGIN}/my-insurance`;
-  const profile = `${PRODUCTION_SITE_ORIGIN}/providers/${params.providerSlug}`;
+  const profile = savedProfileOriginPath(PRODUCTION_SITE_ORIGIN, params.providerSlug);
   const pendingNote =
     params.status === 'published'
       ? 'Your review is published on the agency profile.'

@@ -898,8 +898,21 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
                 },
               ]}
               widenLinks={[
+                ...(zipGeo
+                  ? [
+                      {
+                        href: `/directory?state=${encodeURIComponent(zipGeo.stateCode)}&verified=true`,
+                        label: `Browse verified listings in ${zipGeo.stateName} (not exact ZIP ${zipGeo.zip} matches)`,
+                      },
+                    ]
+                  : []),
                 ...(zipGeo?.hubHref
-                  ? [{ href: zipGeo.hubHref, label: `${zipGeo.countyName || zipGeo.stateName} hub` }]
+                  ? [
+                      {
+                        href: zipGeo.hubHref,
+                        label: `Browse verified ${zipGeo.countyName || zipGeo.stateName} listings (not exact ZIP ${zipGeo.zip} matches)`,
+                      },
+                    ]
                   : []),
                 { href: '/directory?verified=true', label: 'Clear filters / directory home' },
                 { href: '/tools', label: 'Research Center' },

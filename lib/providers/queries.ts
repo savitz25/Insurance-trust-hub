@@ -20,6 +20,14 @@ import { PROVIDERS_STATEMENT_ROUTE } from '@/lib/observability/sentry-policy';
 import { applyDirectoryZipScope } from './directory-scope';
 import { providerApiCountyFilter } from './provider-api-county-filter';
 import { providerMatchesLicensedState } from './directory-state';
+import {
+  directoryCityColumnValue,
+  recognizedDirectoryCityQuery,
+} from '@/lib/directory/city-query';
+import {
+  applyConsumerDiscoveryLicenseFilter,
+  publicAdjusterMatchOrClause,
+} from '@/lib/directory/discovery-license-filter';
 
 /**
  * Phase 1 — public directory returns verified TrustState only.
@@ -85,12 +93,25 @@ export async function getProviders(
     if (filters.insuranceType && !filters.insuranceType.includes(',')) {
       query = query.contains('categories', [filters.insuranceType]);
     }
-    if (filters.specialty) {
+    if (filters.specialty === 'Public Adjuster') {
+      query = query.or(publicAdjusterMatchOrClause());
+    } else if (filters.specialty) {
       query = query.contains('specialties', [filters.specialty]);
     }
     if (nameQuery) {
-      query = query.or(`name.ilike.%${nameQuery}%,description.ilike.%${nameQuery}%`);
+      const cityKey = recognizedDirectoryCityQuery(nameQuery);
+      if (cityKey) {
+        const cityColumn = directoryCityColumnValue(cityKey);
+        query = query.or(
+          `name.ilike.%${nameQuery}%,description.ilike.%${nameQuery}%,cities.cs.{"${cityColumn}"}`
+        );
+      } else {
+        query = query.or(`name.ilike.%${nameQuery}%,description.ilike.%${nameQuery}%`);
+      }
     }
+    query = applyConsumerDiscoveryLicenseFilter(query, {
+      allowAdjusting: filters.specialty === 'Public Adjuster',
+    });
     // Research convenience only — not a quality rank
     if (filters.hasAppointmentSnapshot) {
       query = query.not('contact->appointment_snapshot', 'is', null);
