@@ -3,9 +3,14 @@ import Link from 'next/link';
 import { Suspense } from 'react';
 import { buildMetadata } from '@/lib/seo/metadata';
 import { getMyInsuranceDashboardData } from '@/actions/my-insurance';
+import { getInsuranceAccountCountsAction } from '@/actions/account';
 import { MyInsuranceDashboard } from '@/components/my-insurance/my-insurance-dashboard';
 import { HandoffStatusBanner } from '@/components/my-insurance/handoff-status-banner';
 import { TrustMark } from '@/components/network/trust-mark';
+import { AccountActivitySummary } from '@/components/my-insurance/account-activity-summary';
+import { ReturnToMyTrustHub } from '@/components/my-insurance/return-to-my-trusthub';
+import { presentInsuranceAccountActivity } from '@/lib/my-insurance/account-activity';
+import { centralReturnRuntime, safeCentralReturn } from '@/lib/my-insurance/central-return';
 
 export const metadata: Metadata = buildMetadata({
   title: 'My Insurance — Insurance HQ',
@@ -15,12 +20,34 @@ export const metadata: Metadata = buildMetadata({
   noIndex: true,
 });
 
-export default async function MyInsurancePage() {
+type PageProps = {
+  searchParams: Promise<{
+    mth_return?: string | string[];
+  }>;
+};
+
+function firstQuery(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export default async function MyInsurancePage({ searchParams }: PageProps) {
+  const params = await searchParams;
+  const runtime = centralReturnRuntime();
+  const centralReturn = safeCentralReturn(firstQuery(params.mth_return), runtime);
   const data = await getMyInsuranceDashboardData();
+  let accountCounts = null;
+  if (data?.userId) {
+    try {
+      accountCounts = await getInsuranceAccountCountsAction(data.userId);
+    } catch {
+      accountCounts = null;
+    }
+  }
 
   return (
     <div className="border-b border-slate-200/80 bg-gradient-to-b from-white via-slate-50 to-[#E0F2FE]/30">
       <div className="container mx-auto max-w-3xl px-4 py-10 md:py-14">
+        <ReturnToMyTrustHub href={centralReturn} runtime={runtime} />
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#0284C7]">
           Insurance Trust Hub
         </p>
@@ -74,6 +101,12 @@ export default async function MyInsurancePage() {
             Plan Explorer
           </Link>
         </p>
+
+        {data?.userId ? (
+          <div className="mt-8">
+            <AccountActivitySummary metrics={presentInsuranceAccountActivity(accountCounts)} />
+          </div>
+        ) : null}
 
         <div className="mt-8">
           <MyInsuranceDashboard initial={data} />

@@ -7,11 +7,14 @@ import { BookmarkPlus, Check, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import { saveDrugBasketAction } from '@/actions/my-insurance';
+import { captureAccountFlight } from '@/lib/my-insurance/account-upload';
+import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
 import {
   stashPendingSaveAction,
   stashPostLoginRedirect,
 } from '@/lib/my-insurance/guest-storage';
 import { saveLocalAccountDrugBasket } from '@/lib/my-insurance/drug-basket-local';
+import { clearDrugBasketPrefetch } from '@/lib/my-insurance/drug-basket-prefetch';
 import type { DrugBasketItemInput } from '@/lib/my-insurance/types';
 import { DRUG_BASKET_PATH, MY_INSURANCE_PATH } from '@/lib/my-insurance/constants';
 import { toast } from 'sonner';
@@ -40,11 +43,16 @@ export function SaveDrugBasketButton({
   const saved = savedKey === snapshotKey;
 
   async function persistToAccount(list: DrugBasketItemInput[]) {
+    const bound = await bindSignedInWriteForFlight(captureAccountFlight(), mi?.user?.id ?? null);
+    if (!bound.ok) {
+      toast.error(bound.error || 'Could not save to My Insurance');
+      return false;
+    }
     const res = await saveDrugBasketAction({
       items: list,
       basketName,
       sendEmail: true,
-    });
+    }, bound.accountId);
     if (!res.ok) {
       toast.error(res.error || 'Could not save to My Insurance');
       return false;
@@ -58,6 +66,7 @@ export function SaveDrugBasketButton({
         updatedAt: new Date().toISOString(),
         basketId: res.basketId,
       });
+      clearDrugBasketPrefetch(mi.user.id);
     }
 
     setSavedKey(snapshotKey);

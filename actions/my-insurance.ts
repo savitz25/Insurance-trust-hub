@@ -24,6 +24,7 @@ import type {
   SavedProviderRow,
 } from '@/lib/my-insurance/types';
 import { CALCULATOR_LABELS } from '@/lib/my-insurance/types';
+import { cloudWriteDecision } from '@/lib/my-insurance/account-upload';
 import {
   COMPARE_PATH,
   DRUG_BASKET_PATH,
@@ -53,20 +54,36 @@ async function insuranceDb(): Promise<any> {
   return (await createClient()) as any;
 }
 
-export async function ensureUserProfileAction(): Promise<{ ok: boolean }> {
+export async function ensureUserProfileAction(
+  expectedAccountId?: string | null,
+): Promise<{ ok: boolean }> {
   const user = await getAuthenticatedUser();
   if (!user) return { ok: false };
+  const bound = bindAccountWrite(user.id, expectedAccountId);
+  if (!bound.ok) return { ok: false };
   const supabase = await createClient();
   await ensureUserProfile(supabase, user);
   return { ok: true };
 }
 
-export async function saveProviderAction(input: {
-  providerSlug: string;
-  providerName: string;
-}): Promise<{ ok: true } | { ok: false; error: string }> {
+function bindAccountWrite(
+  userId: string,
+  expectedAccountId?: string | null,
+): { ok: true } | { ok: false; error: string } {
+  return cloudWriteDecision(userId, expectedAccountId);
+}
+
+export async function saveProviderAction(
+  input: {
+    providerSlug: string;
+    providerName: string;
+  },
+  expectedAccountId?: string | null,
+): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const supabase = await insuranceDb();
     await ensureUserProfile(await createClient(), user);
 
@@ -102,10 +119,13 @@ export async function saveProviderAction(input: {
 }
 
 export async function removeProviderAction(
-  providerSlug: string
+  providerSlug: string,
+  expectedAccountId?: string | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const supabase = await insuranceDb();
     const { error } = await supabase
       .from('saved_providers')
@@ -123,16 +143,22 @@ export async function removeProviderAction(
 }
 
 export async function mergeGuestProvidersAction(
-  guests: GuestSavedProvider[]
-): Promise<{ ok: true; merged: number } | { ok: false; error: string }> {
+  guests: GuestSavedProvider[],
+  expectedAccountId?: string | null,
+): Promise<{ ok: true; merged: number; stored: string[] } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
-    if (!guests.length) return { ok: true, merged: 0 };
+    const decision = cloudWriteDecision(user.id, expectedAccountId ?? null);
+    if (!decision.ok) return decision;
+    if (!guests.length) return { ok: true, merged: 0, stored: [] };
     const supabase = await insuranceDb();
     await ensureUserProfile(await createClient(), user);
 
+    const { filterGuestRowsForAccountUpload } = await import('@/lib/my-insurance/local-merge');
+    const eligible = filterGuestRowsForAccountUpload(guests, user.id);
     let merged = 0;
-    for (const g of guests) {
+    const stored: string[] = [];
+    for (const g of eligible) {
       const { error } = await supabase.from('saved_providers').upsert(
         {
           user_id: user.id,
@@ -141,11 +167,14 @@ export async function mergeGuestProvidersAction(
         },
         { onConflict: 'user_id,provider_slug' }
       );
-      if (!error) merged += 1;
+      if (!error) {
+        merged += 1;
+        stored.push(g.providerSlug);
+      }
     }
 
     revalidatePath(MY_INSURANCE_PATH);
-    return { ok: true, merged };
+    return { ok: true, merged, stored };
   } catch {
     return { ok: false, error: 'Sign in required' };
   }
@@ -229,13 +258,18 @@ function normalizeDrugItemRow(
 }
 
 /** Replace primary basket items with the given list (one active basket — idempotent upsert). */
-export async function saveDrugBasketAction(input: {
-  items: DrugBasketItemInput[];
-  basketName?: string;
-  sendEmail?: boolean;
-}): Promise<{ ok: true; basketId: string } | { ok: false; error: string }> {
+export async function saveDrugBasketAction(
+  input: {
+    items: DrugBasketItemInput[];
+    basketName?: string;
+    sendEmail?: boolean;
+  },
+  expectedAccountId?: string | null,
+): Promise<{ ok: true; basketId: string } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     if (!Array.isArray(input.items) || !input.items.length) {
       return { ok: false, error: 'Add at least one medication before saving.' };
     }
@@ -335,7 +369,7 @@ export async function saveDrugBasketAction(input: {
 
 /** Load the signed-in user's primary drug basket (for HQ + tool preload). */
 export async function getDrugBasketAction(): Promise<
-  | { ok: true; basket: DrugBasketWithItems | null }
+  | { ok: true; basket: DrugBasketWithItems | null; accountId: string }
   | { ok: false; error: string }
 > {
   try {
@@ -357,7 +391,7 @@ export async function getDrugBasketAction(): Promise<
     }
 
     if (!basketRow?.id) {
-      return { ok: true, basket: null };
+      return { ok: true, basket: null, accountId: user.id };
     }
 
     const { data: items, error: itemsErr } = await supabase
@@ -375,6 +409,7 @@ export async function getDrugBasketAction(): Promise<
 
     return {
       ok: true,
+      accountId: user.id,
       basket: {
         ...(basketRow as Omit<DrugBasketWithItems, 'items'>),
         items: (items ?? []) as DrugBasketItemRow[],
@@ -389,11 +424,15 @@ export async function getDrugBasketAction(): Promise<
   }
 }
 
-export async function deleteDrugBasketAction(): Promise<
+export async function deleteDrugBasketAction(
+  expectedAccountId?: string | null,
+): Promise<
   { ok: true } | { ok: false; error: string }
 > {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const supabase = await insuranceDb();
     const { error } = await supabase.from('drug_baskets').delete().eq('user_id', user.id);
     if (error) {
@@ -412,10 +451,13 @@ export async function deleteDrugBasketAction(): Promise<
 }
 
 export async function removeDrugBasketItemAction(
-  itemId: string
+  itemId: string,
+  expectedAccountId?: string | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const supabase = await insuranceDb();
     const basketResult = await getOrCreatePrimaryBasket(supabase, user.id);
     if ('error' in basketResult) return { ok: false, error: basketResult.error };
@@ -444,11 +486,15 @@ export async function removeDrugBasketItemAction(
   }
 }
 
-export async function emailDrugBasketAction(): Promise<
+export async function emailDrugBasketAction(
+  expectedAccountId?: string | null,
+): Promise<
   { ok: true } | { ok: false; error: string }
 > {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     if (!user.email) return { ok: false, error: 'No email on account' };
     const data = await getMyInsuranceDashboardData();
     const basket = data?.drugBasket;
@@ -473,14 +519,19 @@ export async function emailDrugBasketAction(): Promise<
   }
 }
 
-export async function saveCalculatorResultAction(input: {
-  calculatorId: CalculatorToolId;
-  title: string;
-  snapshot: CalculatorSnapshot;
-  sendEmail?: boolean;
-}): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+export async function saveCalculatorResultAction(
+  input: {
+    calculatorId: CalculatorToolId;
+    title: string;
+    snapshot: CalculatorSnapshot;
+    sendEmail?: boolean;
+  },
+  expectedAccountId?: string | null,
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const supabase = await insuranceDb();
     await ensureUserProfile(await createClient(), user);
 
@@ -607,13 +658,17 @@ export type GuestCalculatorSnapshotInput = {
 
 /** Import guest device research into cloud. Skips titles already saved. No email. */
 export async function mergeGuestCalculatorSnapshotsAction(
-  snaps: GuestCalculatorSnapshotInput[]
-): Promise<{ ok: true; merged: number } | { ok: false; error: string }> {
+  snaps: GuestCalculatorSnapshotInput[],
+  expectedAccountId?: string | null,
+): Promise<{ ok: true; merged: number; stored: string[] } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
-    if (!snaps.length) return { ok: true, merged: 0 };
+    const decision = cloudWriteDecision(user.id, expectedAccountId ?? null);
+    if (!decision.ok) return decision;
+    if (!snaps.length) return { ok: true, merged: 0, stored: [] };
     const { mapToolIdToCalculatorId } = await import('@/lib/my-insurance/types');
     let merged = 0;
+    const stored: string[] = [];
     const dash = await getMyInsuranceDashboardData();
     const existing = new Set(
       (dash?.calculatorResults ?? []).map(
@@ -623,7 +678,11 @@ export async function mergeGuestCalculatorSnapshotsAction(
     for (const snap of snaps) {
       const calculatorId = mapToolIdToCalculatorId(snap.toolId);
       const key = `${calculatorId}::${(snap.title || '').trim().toLowerCase()}`;
-      if (existing.has(key)) continue;
+      const identity = `${snap.toolId}::${snap.title}`;
+      if (existing.has(key)) {
+        stored.push(identity);
+        continue;
+      }
       const res = await saveCalculatorResultAction({
         calculatorId,
         title: snap.title,
@@ -633,23 +692,27 @@ export async function mergeGuestCalculatorSnapshotsAction(
           inputs: snap.payload ?? {},
         },
         sendEmail: false,
-      });
+      }, expectedAccountId);
       if (res.ok) {
         existing.add(key);
         merged += 1;
+        stored.push(identity);
       }
     }
-    return { ok: true, merged };
+    return { ok: true, merged, stored };
   } catch {
     return { ok: false, error: 'Sign in required' };
   }
 }
 
 export async function deleteCalculatorResultAction(
-  id: string
+  id: string,
+  expectedAccountId?: string | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const supabase = await insuranceDb();
     const { error } = await supabase
       .from('saved_calculator_results')
@@ -666,10 +729,13 @@ export async function deleteCalculatorResultAction(
 
 export async function saveResearchSessionAction(
   input: ResearchSessionInput,
-  opts?: { sendEmail?: boolean }
+  opts?: { sendEmail?: boolean },
+  expectedAccountId?: string | null,
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const supabase = await insuranceDb();
     await ensureUserProfile(await createClient(), user);
     const title = input.title.trim().slice(0, 160) || 'Saved research session';
@@ -711,10 +777,13 @@ export async function saveResearchSessionAction(
 }
 
 export async function deleteResearchSessionAction(
-  id: string
+  id: string,
+  expectedAccountId?: string | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const supabase = await insuranceDb();
     const { error } = await supabase
       .from('research_sessions')
@@ -730,17 +799,37 @@ export async function deleteResearchSessionAction(
 }
 
 export async function mergeGuestResearchSessionsAction(
-  guests: ResearchSessionInput[]
-): Promise<{ ok: true; merged: number } | { ok: false; error: string }> {
+  guests: ResearchSessionInput[],
+  expectedAccountId?: string | null,
+): Promise<{ ok: true; merged: number; stored: string[] } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
-    if (!guests.length) return { ok: true, merged: 0 };
+    const decision = cloudWriteDecision(user.id, expectedAccountId ?? null);
+    if (!decision.ok) return decision;
+    if (!guests.length) return { ok: true, merged: 0, stored: [] };
+    const SESSION_MERGE_CAP = 40;
+    const dash = await getMyInsuranceDashboardData();
+    const existing = new Set(
+      (dash?.researchSessions ?? []).map((row) => (row.resumeHref || '').trim()),
+    );
     let merged = 0;
-    for (const g of guests.slice(0, 20)) {
-      const res = await saveResearchSessionAction(g, { sendEmail: false });
-      if (res.ok) merged += 1;
+    const stored: string[] = [];
+    for (const g of guests.slice(0, SESSION_MERGE_CAP)) {
+      const resume = (g.resumeHref || '').trim();
+      if (resume && existing.has(resume)) {
+        stored.push(resume);
+        continue;
+      }
+      const res = await saveResearchSessionAction(g, { sendEmail: false }, expectedAccountId);
+      if (res.ok) {
+        if (resume) {
+          existing.add(resume);
+          stored.push(resume);
+        }
+        merged += 1;
+      }
     }
-    return { ok: true, merged };
+    return { ok: true, merged, stored };
   } catch {
     return { ok: false, error: 'Sign in required' };
   }
@@ -929,6 +1018,8 @@ export async function getMyInsuranceDashboardData(): Promise<MyInsuranceDashboar
   );
 
   return {
+    userId: user.id,
+    accountId: user.id,
     savedProviders,
     drugBasket,
     calculatorResults: (calcRes.data ?? []).map(
@@ -945,13 +1036,18 @@ export async function getMyInsuranceDashboardData(): Promise<MyInsuranceDashboar
   };
 }
 
-export async function saveComparisonAction(input: {
-  title?: string;
-  providers: Array<{ slug: string; name: string }>;
-  sendEmail?: boolean;
-}): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+export async function saveComparisonAction(
+  input: {
+    title?: string;
+    providers: Array<{ slug: string; name: string }>;
+    sendEmail?: boolean;
+  },
+  expectedAccountId?: string | null,
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const providers = input.providers
       .filter((p) => p.slug?.trim())
       .slice(0, MAX_COMPARE_PROVIDERS);
@@ -1019,10 +1115,13 @@ export async function saveComparisonAction(input: {
 }
 
 export async function deleteComparisonAction(
-  id: string
+  id: string,
+  expectedAccountId?: string | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const supabase = await insuranceDb();
     const { error } = await supabase
       .from('provider_comparisons')
@@ -1037,15 +1136,20 @@ export async function deleteComparisonAction(
   }
 }
 
-export async function submitProviderReviewAction(input: {
-  providerSlug: string;
-  rating: number;
-  title?: string;
-  body: string;
-  coverageType?: string;
-}): Promise<{ ok: true; status: string } | { ok: false; error: string }> {
+export async function submitProviderReviewAction(
+  input: {
+    providerSlug: string;
+    rating: number;
+    title?: string;
+    body: string;
+    coverageType?: string;
+  },
+  expectedAccountId?: string | null,
+): Promise<{ ok: true; status: string } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     if (input.rating < 1 || input.rating > 5) {
       return { ok: false, error: 'Choose a rating from 1 to 5 stars.' };
     }
@@ -1102,10 +1206,13 @@ export async function submitProviderReviewAction(input: {
 }
 
 export async function deleteMyReviewAction(
-  id: string
+  id: string,
+  expectedAccountId?: string | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const supabase = await insuranceDb();
     const { error } = await supabase
       .from('reviews')
@@ -1123,24 +1230,36 @@ export async function deleteMyReviewAction(
 export async function signOutAction(): Promise<void> {
   const supabase = await createClient();
   await supabase.auth.signOut();
+  const { markAccountPlanRelease } = await import('@/lib/my-insurance/account-plan-release.server');
+  await markAccountPlanRelease();
   revalidatePath(MY_INSURANCE_PATH);
 }
 
-export async function sendWelcomeIfNeededAction(): Promise<void> {
+export async function sendWelcomeIfNeededAction(
+  expectedAccountId?: string | null,
+): Promise<void> {
   const user = await getAuthenticatedUser();
   if (!user?.email) return;
+  const bound = bindAccountWrite(user.id, expectedAccountId);
+  if (!bound.ok) return;
   void sendWelcomeEmail({ to: user.email }).catch(() => undefined);
 }
 
-export async function listSavedProviderSlugsAction(): Promise<string[]> {
+export async function listSavedProviderSlugsAction(): Promise<{
+  accountId: string | null;
+  slugs: string[];
+}> {
   const user = await getAuthenticatedUser();
-  if (!user) return [];
+  if (!user) return { accountId: null, slugs: [] };
   const supabase = await insuranceDb();
   const { data } = await supabase
     .from('saved_providers')
     .select('provider_slug')
     .eq('user_id', user.id);
-  return (data ?? []).map((r: { provider_slug: string }) => r.provider_slug);
+  return {
+    accountId: user.id,
+    slugs: (data ?? []).map((r: { provider_slug: string }) => r.provider_slug),
+  };
 }
 
 /* ── Phase 11 research wallet (cross-device) ── */
@@ -1162,10 +1281,11 @@ export type ResearchWalletPayload = {
 export async function getResearchWalletCloudAction(): Promise<{
   ok: true;
   payload: ResearchWalletPayload | null;
+  accountId: string | null;
 } | { ok: false; error: string }> {
   try {
     const user = await getAuthenticatedUser();
-    if (!user) return { ok: true, payload: null };
+    if (!user) return { ok: true, payload: null, accountId: null };
 
     const supabase = await insuranceDb();
     const { data, error } = await supabase
@@ -1177,10 +1297,10 @@ export async function getResearchWalletCloudAction(): Promise<{
     if (error) {
       // Table may not be migrated yet — soft fail
       console.warn('[research-wallet] get', error.message);
-      return { ok: true, payload: null };
+      return { ok: true, payload: null, accountId: user.id };
     }
-    if (!data?.payload) return { ok: true, payload: null };
-    return { ok: true, payload: data.payload as ResearchWalletPayload };
+    if (!data?.payload) return { ok: true, payload: null, accountId: user.id };
+    return { ok: true, payload: data.payload as ResearchWalletPayload, accountId: user.id };
   } catch (e) {
     return {
       ok: false,
@@ -1191,10 +1311,13 @@ export async function getResearchWalletCloudAction(): Promise<{
 
 /** Upsert full research wallet payload for signed-in user. */
 export async function saveResearchWalletCloudAction(
-  payload: ResearchWalletPayload
+  payload: ResearchWalletPayload,
+  expectedAccountId?: string | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const supabase = await insuranceDb();
     await ensureUserProfile(await createClient(), user);
 
@@ -1235,11 +1358,15 @@ export async function saveResearchWalletCloudAction(
 }
 
 /** Delete cloud research wallet for signed-in user. */
-export async function deleteResearchWalletCloudAction(): Promise<
+export async function deleteResearchWalletCloudAction(
+  expectedAccountId?: string | null,
+): Promise<
   { ok: true } | { ok: false; error: string }
 > {
   try {
     const user = await requireAuthenticatedUser();
+    const bound = bindAccountWrite(user.id, expectedAccountId);
+    if (!bound.ok) return bound;
     const supabase = await insuranceDb();
     const { error } = await supabase
       .from('insurance_research_wallets')

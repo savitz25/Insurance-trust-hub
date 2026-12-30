@@ -5,6 +5,8 @@ import { BookmarkPlus, Check, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import { saveCalculatorResultAction } from '@/actions/my-insurance';
+import { captureAccountFlight } from '@/lib/my-insurance/account-upload';
+import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
 import {
   addToolSnapshot,
   getLastSaveError,
@@ -78,9 +80,9 @@ export function SaveCalculatorButton({
     const err = getLastSaveError();
     if (!snap || err) {
       toast.error(err || 'Could not save on this device');
-      return false;
+      return null;
     }
-    return true;
+    return snap;
   }
 
   async function handleSave() {
@@ -95,7 +97,8 @@ export function SaveCalculatorButton({
 
     setSaving(true);
     try {
-      if (!saveLocalDevice()) return;
+      const localSnap = saveLocalDevice();
+      if (!localSnap) return;
 
       if (!mi?.user) {
         stashPendingSaveAction({
@@ -125,17 +128,33 @@ export function SaveCalculatorButton({
       }
 
       if (mi?.user) {
+        const bound = await bindSignedInWriteForFlight(captureAccountFlight(), mi.user.id);
+        if (!bound.ok) {
+          toast.error(bound.error || 'Cloud save failed', {
+            description: 'Result is still on this device under your coverage plan.',
+          });
+          return;
+        }
         const res = await saveCalculatorResultAction({
           calculatorId,
           title,
           snapshot,
           sendEmail,
-        });
+        }, bound.accountId);
         if (!res.ok) {
           toast.error(res.error || 'Cloud save failed', {
             description: 'Result is still on this device under your coverage plan.',
           });
           return;
+        }
+        if (typeof localStorage !== 'undefined') {
+          const { markImportAttemptCompleted, calculatorIdFingerprint } = await import(
+            '@/lib/my-insurance/guest-import-plan'
+          );
+          markImportAttemptCompleted(
+            localStorage,
+            calculatorIdFingerprint(bound.accountId, localSnap.id),
+          );
         }
         setSavedKey(snapshotKey);
         onSaved?.();

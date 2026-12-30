@@ -7,6 +7,8 @@ import {
   removeProviderAction,
   saveProviderAction,
 } from '@/actions/my-insurance';
+import { captureAccountFlight } from '@/lib/my-insurance/account-upload';
+import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
 import { prepareInsuranceParentHandoffAction } from '@/actions/insurance-parent-handoff';
 import {
   getActivePlan,
@@ -261,9 +263,14 @@ export function SaveProviderButton({
       let cloudFailed = false;
       if (mi?.user) {
         if (!mi.isProviderSaved(providerSlug)) {
-          const cloud = await saveProviderAction({ providerSlug, providerName });
-          mi.markProviderSaved(providerSlug);
-          cloudFailed = !cloud.ok;
+          const bound = await bindSignedInWriteForFlight(captureAccountFlight(), mi.user.id);
+          if (!bound.ok) {
+            cloudFailed = true;
+          } else {
+            const cloud = await saveProviderAction({ providerSlug, providerName }, bound.accountId);
+            mi.markProviderSaved(providerSlug);
+            cloudFailed = !cloud.ok;
+          }
         }
       } else {
         stashPendingSaveAction({
@@ -291,11 +298,22 @@ export function SaveProviderButton({
       setBusy(true);
       try {
         if (mi?.user) {
-          await removeProviderAction(providerSlug);
+          const bound = await bindSignedInWriteForFlight(captureAccountFlight(), mi.user.id);
+          if (!bound.ok) {
+            toast.error(bound.error || 'Could not unsave');
+            return;
+          }
+          const cloud = await removeProviderAction(providerSlug, bound.accountId);
+          if (!cloud.ok) {
+            toast.error(cloud.error || 'Could not unsave');
+            return;
+          }
           mi.unmarkProviderSaved(providerSlug);
+          removeProviderFromPlan(providerSlug);
+        } else {
+          removeProviderFromPlan(providerSlug);
+          removeGuestProvider(providerSlug);
         }
-        removeProviderFromPlan(providerSlug);
-        removeGuestProvider(providerSlug);
         const generation = intentGeneration.current + 1;
         intentGeneration.current = generation;
         void stageParentIntent(generation, 'unsave');

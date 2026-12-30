@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  Download,
   GitCompare,
   LogIn,
   LogOut,
@@ -32,10 +33,17 @@ import {
   removeDrugBasketItemAction,
   signOutAction,
 } from '@/actions/my-insurance';
+import { deleteAccountAction, exportAccountDataAction } from '@/actions/account';
 import {
   clearLocalAccountDrugBasket,
   loadLocalAccountDrugBasket,
 } from '@/lib/my-insurance/drug-basket-local';
+import { clearDrugBasketPrefetch } from '@/lib/my-insurance/drug-basket-prefetch';
+import { dashboardDataChoice } from '@/lib/my-insurance/dashboard-viewer';
+import { clearAccountPartition } from '@/lib/my-insurance/device-partition';
+import { handleInsuranceAuthIdentity } from '@/lib/my-insurance/account-tab';
+import { captureAccountFlight, cloudReadMatchesTab } from '@/lib/my-insurance/account-upload';
+import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { GuestInsuranceHq } from '@/components/my-insurance/guest-insurance-hq';
@@ -54,18 +62,102 @@ type Props = {
  * Signed-in adds identity + optional cloud extras (never replaces local with empty).
  */
 export function MyInsuranceDashboard({ initial }: Props) {
-  const { user, loading, openAuth, syncAuthContinuity } = useMyInsurance();
+  const { user, loading, openAuth, signOutLocal } = useMyInsurance();
   const router = useRouter();
-  const data = initial;
+  const [data, setData] = useState(initial);
+  const [exporting, setExporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const previousUserId = useRef<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    setData(initial);
+  }, [initial]);
+
+  const viewer = dashboardDataChoice({
+    dataUserId: data?.userId ?? null,
+    userId: user?.id ?? null,
+    demo: false,
+    initialDataUserId: initial?.userId ?? null,
+    previousUserId: previousUserId.current,
+  });
+
+  useEffect(() => {
+    if (viewer.clearSelection) {
+      setData(null);
+      setConfirmDelete(false);
+    }
+    previousUserId.current = user?.id ?? null;
+  }, [user?.id, viewer.clearSelection]);
+
+  const cloudData = viewer.showUserId ? data : null;
 
   // Once per signed-in user on this mount: merge so SSR empty cloud cannot hide local.
   const syncedUserId = useRef<string | null>(null);
   useEffect(() => {
-    if (loading || !user) return;
+    if (loading) return;
+    if (!user) {
+      syncedUserId.current = null;
+      return;
+    }
     if (syncedUserId.current === user.id) return;
     syncedUserId.current = user.id;
-    void syncAuthContinuity({ announce: false }).then(() => router.refresh());
-  }, [loading, user, syncAuthContinuity, router]);
+    void router.refresh();
+  }, [loading, user?.id, router]);
+
+  const handleExport = async () => {
+    const shownAccountId = user?.id ?? null;
+    setExporting(true);
+    try {
+      const started = captureAccountFlight();
+      const bound = await bindSignedInWriteForFlight(started, shownAccountId);
+      if (!bound.ok) {
+        toast.error('Export failed');
+        return;
+      }
+      const exported = await exportAccountDataAction(bound.accountId);
+      const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `insurance-trust-hub-data-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('Data downloaded');
+    } catch {
+      toast.error('Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    const shownAccountId = user?.id ?? null;
+    setDeleting(true);
+    try {
+      const started = captureAccountFlight();
+      const bound = await bindSignedInWriteForFlight(started, shownAccountId);
+      if (!bound.ok) {
+        toast.error('Could not delete account');
+        setDeleting(false);
+        setConfirmDelete(false);
+        return;
+      }
+      await deleteAccountAction(bound.accountId);
+      try {
+        clearAccountPartition(localStorage, bound.accountId);
+      } catch {
+        // A non-uuid id is not a device partition. The account delete already finished.
+      }
+      handleInsuranceAuthIdentity(null);
+      toast.success('Account deleted');
+      window.location.assign('/my-insurance');
+    } catch {
+      toast.error('Could not delete account');
+      setDeleting(false);
+      setConfirmDelete(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -85,23 +177,69 @@ export function MyInsuranceDashboard({ initial }: Props) {
               Signed in as <span className="font-medium text-slate-900">{user.email}</span>
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Research workspace only â€” tools still work without signing in. Guest saves on this
+              Research workspace only — tools still work without signing in. Guest saves on this
               device stay when you sign out.
             </p>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-2"
-            onClick={async () => {
-              await signOutAction();
-              toast.message('Signed out â€” your research stays on this device');
-              router.refresh();
-            }}
-          >
-            <LogOut className="h-4 w-4" />
-            Sign out
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              disabled={exporting || deleting}
+              onClick={() => void handleExport()}
+            >
+              <Download className="h-4 w-4" />
+              {exporting ? 'Exporting…' : 'Export'}
+            </Button>
+            {confirmDelete ? (
+              <>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  className="gap-2"
+                  disabled={deleting}
+                  onClick={() => void handleDeleteAccount()}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  {deleting ? 'Deleting…' : 'Permanently delete'}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={deleting}
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Cancel
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-2 text-rose-700"
+                disabled={deleting}
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete account
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              onClick={async () => {
+                await signOutLocal();
+                await signOutAction();
+                toast.message('Signed out — guest research stays on this device');
+                router.refresh();
+              }}
+            >
+              <LogOut className="h-4 w-4" />
+              Sign out
+            </Button>
+          </div>
         </div>
       ) : (
         <Card className="border-[#0284C7]/30 bg-[#E0F2FE]/40 shadow-none">
@@ -133,28 +271,28 @@ export function MyInsuranceDashboard({ initial }: Props) {
       {/* Core agency shortlist passport â€” same for guest and signed-in */}
       <GuestInsuranceHq />
 
-      <ResearchSessionsPanel cloudRows={data?.researchSessions ?? []} />
+      <ResearchSessionsPanel cloudRows={cloudData?.researchSessions ?? []} />
 
-      {user ? <FreshnessAttention items={data?.freshnessItems ?? []} /> : null}
+      {user && cloudData ? <FreshnessAttention items={cloudData.freshnessItems ?? []} /> : null}
 
-      <SavedResearchPanel cloudRows={data?.calculatorResults ?? []} />
+      <SavedResearchPanel cloudRows={cloudData?.calculatorResults ?? []} />
 
       {/* Marketplace research wallet (guest local + optional cloud) */}
       <ResearchWalletPanel />
 
       {/* Cloud extras (signed-in only) â€” additive, never a replacement for empty shortlist */}
-      {user ? (
+      {user && cloudData ? (
         <div className="space-y-10 border-t border-slate-200 pt-8">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
             Signed-in extras (optional cloud)
           </p>
 
-          <CloudComparisons comparisons={data?.comparisons ?? []} onRefresh={() => router.refresh()} />
+          <CloudComparisons comparisons={cloudData.comparisons ?? []} onRefresh={() => router.refresh()} />
 
-          <CloudReviews reviews={data?.myReviews ?? []} onRefresh={() => router.refresh()} />
+          <CloudReviews reviews={cloudData.myReviews ?? []} onRefresh={() => router.refresh()} />
 
           <CloudDrugBasket
-            basket={data?.drugBasket ?? null}
+            basket={cloudData.drugBasket ?? null}
             onRefresh={() => router.refresh()}
           />
         </div>
@@ -214,7 +352,12 @@ function CloudComparisons({
                     size="sm"
                     variant="ghost"
                     onClick={async () => {
-                      const res = await deleteComparisonAction(c.id);
+                      const bound = await bindSignedInWriteForFlight(captureAccountFlight());
+                      if (!bound.ok) {
+                        toast.error(bound.error);
+                        return;
+                      }
+                      const res = await deleteComparisonAction(c.id, bound.accountId);
                       if (res.ok) {
                         toast.success('Comparison removed');
                         onRefresh();
@@ -279,7 +422,12 @@ function CloudReviews({
                   size="sm"
                   variant="ghost"
                   onClick={async () => {
-                    const res = await deleteMyReviewAction(r.id);
+                    const bound = await bindSignedInWriteForFlight(captureAccountFlight());
+                    if (!bound.ok) {
+                      toast.error(bound.error);
+                      return;
+                    }
+                    const res = await deleteMyReviewAction(r.id, bound.accountId);
                     if (res.ok) {
                       toast.success('Review removed');
                       onRefresh();
@@ -319,8 +467,10 @@ function CloudDrugBasket({
       }
       setLoadingBasket(true);
       try {
+        const started = captureAccountFlight();
         const res = await getDrugBasketAction();
         if (cancelled) return;
+        if (res.ok && !cloudReadMatchesTab(started, res.accountId)) return;
         if (res.ok && res.basket?.items?.length) {
           setBasket(res.basket);
           return;
@@ -365,7 +515,7 @@ function CloudDrugBasket({
       cancelled = true;
       window.removeEventListener('ith-my-insurance-drug-basket', onMirror);
     };
-  }, [user, initialBasket]);
+  }, [user?.id, initialBasket]);
 
   const items = basket?.items ?? [];
 
@@ -416,7 +566,13 @@ function CloudDrugBasket({
                 variant="outline"
                 className="gap-1.5"
                 onClick={async () => {
-                  const res = await emailDrugBasketAction();
+                  const started = captureAccountFlight();
+                  const bound = await bindSignedInWriteForFlight(started, user?.id ?? null);
+                  if (!bound.ok) {
+                    toast.error(bound.error);
+                    return;
+                  }
+                  const res = await emailDrugBasketAction(bound.accountId);
                   if (res.ok) toast.success('Basket emailed to you');
                   else toast.error(res.error);
                 }}
@@ -436,8 +592,14 @@ function CloudDrugBasket({
                   ) {
                     return;
                   }
-                  const res = await deleteDrugBasketAction();
+                  const bound = await bindSignedInWriteForFlight(captureAccountFlight());
+                  if (!bound.ok) {
+                    toast.error(bound.error);
+                    return;
+                  }
+                  const res = await deleteDrugBasketAction(bound.accountId);
                   if (res.ok) {
+                    clearDrugBasketPrefetch(bound.accountId);
                     clearLocalAccountDrugBasket();
                     setBasket(null);
                     toast.success('Basket removed');
@@ -476,11 +638,19 @@ function CloudDrugBasket({
                     size="sm"
                     variant="ghost"
                     onClick={async () => {
-                      const res = await removeDrugBasketItemAction(item.id);
+                      const bound = await bindSignedInWriteForFlight(captureAccountFlight());
+                      if (!bound.ok) {
+                        toast.error(bound.error);
+                        return;
+                      }
+                      const res = await removeDrugBasketItemAction(item.id, bound.accountId);
                       if (res.ok) {
+                        clearDrugBasketPrefetch(bound.accountId);
                         toast.success('Removed');
                         const next = await getDrugBasketAction();
-                        if (next.ok) setBasket(next.basket);
+                        if (next.ok && next.accountId === bound.accountId) {
+                          setBasket(next.basket);
+                        }
                         onRefresh();
                       } else toast.error(res.error);
                     }}

@@ -36,6 +36,8 @@ export type ToolSnapshot = {
   href: string;
   capturedAt: string;
   payload?: Record<string, unknown>;
+  /** Opaque account id or `guest`. Omitted on older unlabelled device rows. */
+  owner?: string;
 };
 
 /** Coverage research plan. Phase A uses one active plan; array shape ready for multi-plan. */
@@ -52,6 +54,8 @@ export type CoveragePlan = {
   savedProviderIds: string[];
   /** Phase C tool saves (default []) */
   toolSnapshots?: ToolSnapshot[];
+  /** Opaque account id or `guest`. Omitted on older unlabelled device rows. */
+  owner?: string;
 };
 
 /** Agency/agent shortlist item — research only, not a lead. */
@@ -74,6 +78,8 @@ export type SavedProvider = {
   updatedAt: string;
   /** @deprecated prefer savedAt — kept for older local blobs */
   createdAt?: string;
+  /** Opaque account id or `guest`. Omitted when the sign-in check has not finished. */
+  owner?: string;
 };
 
 /** Root guest blob (localStorage). Phase D: multi-plan library via activePlanId. */
@@ -85,6 +91,8 @@ export type MyInsuranceState = {
   plans: CoveragePlan[];
   /** Strongly associated via planId / plan.savedProviderIds */
   savedProviders: SavedProvider[];
+  /** Opaque account id, `guest`, or omitted when the sign-in check has not finished. */
+  owner?: string;
 };
 
 /** @deprecated use MyInsuranceState */

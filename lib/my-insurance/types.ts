@@ -121,6 +121,8 @@ export type ResearchSessionRow = ResearchSessionInput & {
   user_id?: string;
   created_at: string;
   updated_at: string;
+  /** Opaque account id or `guest`. Omitted on older unlabelled device rows. */
+  owner?: string;
 };
 
 export type LicenseFreshnessItem = {
@@ -137,16 +139,23 @@ export type PendingSaveSessionAction = {
   payload: ResearchSessionInput;
 };
 
-export type PendingSaveAction =
+export type PendingSaveAction = (
   | PendingSaveProviderAction
   | PendingSaveCalculatorAction
   | PendingSaveBasketAction
-  | PendingSaveSessionAction;
+  | PendingSaveSessionAction
+) & {
+  /** Account that first tried this pending save. Later sessions must not take it. */
+  boundAccountId?: string;
+};
 
 export type GuestSavedProvider = {
   providerSlug: string;
   providerName: string;
   savedAt: string;
+  owner?: string;
+  userId?: string;
+  cloudId?: string;
 };
 
 export type ComparisonItemRow = {
@@ -184,6 +193,9 @@ export type MyInsuranceReviewRow = {
 };
 
 export type MyInsuranceDashboardData = {
+  userId: string;
+  /** Session account the server actually read. Same value as userId when present. */
+  accountId?: string;
   savedProviders: SavedProviderRow[];
   drugBasket: DrugBasketWithItems | null;
   calculatorResults: SavedCalculatorResultRow[];

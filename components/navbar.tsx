@@ -8,6 +8,7 @@ import { BrandLogo } from '@/components/BrandLogo';
 import { SwitchHubMenu } from '@/components/switch-hub-menu';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import { listSavedProviderSlugsAction, signOutAction } from '@/actions/my-insurance';
+import { normalizeCloudSlugList } from '@/lib/my-insurance/account-upload';
 import { INSURANCE_HEADER_NAV } from '@/lib/design/insurance-design-system';
 import { navLinkActive } from '@/lib/nav/primary-nav';
 import { toast } from 'sonner';
@@ -53,7 +54,9 @@ export function Navbar() {
       }
       try {
         const cloud = await listSavedProviderSlugsAction();
-        if (!cancelled) setAccountBadge(cloud.length);
+        const listed = normalizeCloudSlugList(cloud);
+        if (!listed.accountId || listed.accountId !== mi?.user?.id) return;
+        if (!cancelled) setAccountBadge(listed.slugs.length);
       } catch {
         if (!cancelled) setAccountBadge(0);
       }
@@ -67,7 +70,7 @@ export function Navbar() {
       cancelled = true;
       window.removeEventListener('ith-my-insurance-store', onStore);
     };
-  }, [mi?.user]);
+  }, [mi?.user?.id]);
 
   useEffect(() => {
     if (!open) return;
@@ -101,8 +104,8 @@ export function Navbar() {
   }, [moreOpen]);
 
   async function handleSignOut() {
-    await signOutAction();
     await mi?.signOutLocal();
+    await signOutAction();
     setAccountBadge(0);
     toast.message('Signed out — research stays on this device');
     router.refresh();

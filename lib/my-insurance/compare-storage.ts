@@ -2,6 +2,10 @@
   COMPARE_TRAY_KEY,
   MAX_COMPARE_PROVIDERS,
 } from '@/lib/my-insurance/constants';
+import {
+  readPartitionedItem,
+  writePartitionedItem,
+} from '@/lib/my-insurance/device-partition';
 
 export type CompareTrayItem = {
   slug: string;
@@ -11,7 +15,7 @@ export type CompareTrayItem = {
 export function getCompareTray(): CompareTrayItem[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = localStorage.getItem(COMPARE_TRAY_KEY);
+    const raw = readPartitionedItem(COMPARE_TRAY_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as CompareTrayItem[];
     if (!Array.isArray(parsed)) return [];
@@ -26,7 +30,7 @@ export function getCompareTray(): CompareTrayItem[] {
 export function setCompareTray(items: CompareTrayItem[]): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(
+    writePartitionedItem(
       COMPARE_TRAY_KEY,
       JSON.stringify(items.slice(0, MAX_COMPARE_PROVIDERS))
     );

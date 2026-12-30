@@ -6,6 +6,14 @@
  */
 
 import type { DrugBasketItemInput } from '@/lib/my-insurance/types';
+import {
+  activeAccountPartition,
+  readPartitionedItem,
+  removePartitionedItem,
+  storageKeyFor,
+  writePartitionedItem,
+} from '@/lib/my-insurance/device-partition';
+import { staleAccountWrite } from '@/lib/my-insurance/plan-owner';
 
 export const ACCOUNT_DRUG_BASKET_KEY = 'ith:my-insurance-drug-basket:v1';
 
@@ -24,7 +32,8 @@ function isBrowser(): boolean {
 export function saveLocalAccountDrugBasket(basket: LocalAccountDrugBasket): void {
   if (!isBrowser()) return;
   try {
-    localStorage.setItem(ACCOUNT_DRUG_BASKET_KEY, JSON.stringify(basket));
+    if (staleAccountWrite(basket.userId)) return;
+    writePartitionedItem(ACCOUNT_DRUG_BASKET_KEY, JSON.stringify(basket));
     window.dispatchEvent(new CustomEvent('ith-my-insurance-drug-basket'));
   } catch {
     /* private mode / quota */
@@ -36,11 +45,16 @@ export function loadLocalAccountDrugBasket(
 ): LocalAccountDrugBasket | null {
   if (!isBrowser()) return null;
   try {
-    const raw = localStorage.getItem(ACCOUNT_DRUG_BASKET_KEY);
+    const raw = userId
+      ? localStorage.getItem(storageKeyFor(ACCOUNT_DRUG_BASKET_KEY, userId))
+      : readPartitionedItem(ACCOUNT_DRUG_BASKET_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as LocalAccountDrugBasket;
     if (!parsed || !Array.isArray(parsed.items)) return null;
     if (userId && parsed.userId && parsed.userId !== userId) return null;
+    const active = activeAccountPartition();
+    if (active && parsed.userId && parsed.userId !== active) return null;
+    if (staleAccountWrite(parsed.userId)) return null;
     return parsed;
   } catch {
     return null;
@@ -50,7 +64,7 @@ export function loadLocalAccountDrugBasket(
 export function clearLocalAccountDrugBasket(): void {
   if (!isBrowser()) return;
   try {
-    localStorage.removeItem(ACCOUNT_DRUG_BASKET_KEY);
+    removePartitionedItem(ACCOUNT_DRUG_BASKET_KEY);
     window.dispatchEvent(new CustomEvent('ith-my-insurance-drug-basket'));
   } catch {
     /* ignore */

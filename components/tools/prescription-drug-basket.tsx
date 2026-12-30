@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   Pill,
   Plus,
@@ -20,8 +20,11 @@ import {
   COMMON_MEDICATIONS,
   EMPTY_DRAFT,
   MEDICATION_FORMS,
+  combinePrescriptionLists,
+  mergeDirtyPrescriptionsWithCloud,
   createPrescriptionId,
   formatBasketForEmail,
+  guestPrescriptionsForAccountUpload,
   loadBasketFromStorage,
   normalizeDraft,
   saveBasketToStorage,
@@ -30,16 +33,21 @@ import {
   type PrescriptionItem,
 } from '@/lib/tools/prescription-basket';
 import { SaveDrugBasketButton } from '@/components/my-insurance/save-drug-basket-button';
-import {
-  deleteDrugBasketAction,
-  getDrugBasketAction,
-} from '@/actions/my-insurance';
+import { deleteDrugBasketAction } from '@/actions/my-insurance';
+import { clearDrugBasketPrefetch, takeDrugBasketPrefetch } from '@/lib/my-insurance/drug-basket-prefetch';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import {
   clearLocalAccountDrugBasket,
   loadLocalAccountDrugBasket,
 } from '@/lib/my-insurance/drug-basket-local';
 import type { DrugBasketItemRow } from '@/lib/my-insurance/types';
+import {
+  accountFlightApplies,
+  captureAccountFlight,
+  cloudReadMatchesTab,
+} from '@/lib/my-insurance/account-upload';
+import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
+import { ownerForNewPlan } from '@/lib/my-insurance/plan-owner';
 import { toast } from 'sonner';
 
 function normalizeForm(form: string | null | undefined): MedicationForm {
@@ -51,6 +59,7 @@ function normalizeForm(form: string | null | undefined): MedicationForm {
 
 function cloudItemsToLocal(rows: DrugBasketItemRow[]): PrescriptionItem[] {
   const now = new Date().toISOString();
+  const owner = ownerForNewPlan();
   return rows.map((row) => ({
     id: row.id || createPrescriptionId(),
     name: row.name,
@@ -61,6 +70,7 @@ function cloudItemsToLocal(rows: DrugBasketItemRow[]): PrescriptionItem[] {
     notes: row.notes || undefined,
     createdAt: row.created_at || now,
     updatedAt: now,
+    owner,
   }));
 }
 
@@ -75,81 +85,135 @@ export function PrescriptionDrugBasket() {
   const [errors, setErrors] = useState<Partial<Record<keyof PrescriptionBasketDraft, string>>>({});
   const [confirmClear, setConfirmClear] = useState(false);
   const [loadedFromAccount, setLoadedFromAccount] = useState(false);
+  const [cloudReady, setCloudReady] = useState(!mi?.user);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const accountKey = mi?.user?.id ?? 'guest';
+  const [boundAccount, setBoundAccount] = useState(accountKey);
+  const loadedForUser = useRef<string | null>(null);
+  const dirtyRef = useRef(false);
+  if (boundAccount !== accountKey) {
+    setBoundAccount(accountKey);
+    setItems([]);
+    setHydrated(false);
+    setLoadedFromAccount(false);
+    setCloudReady(!mi?.user);
+    setLoadError(null);
+    loadedForUser.current = null;
+    dirtyRef.current = false;
+  }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let cancelled = false;
 
     async function hydrate() {
-      const params =
-        typeof window !== 'undefined'
-          ? new URLSearchParams(window.location.search)
-          : null;
-      const forceAccount =
-        params?.get('load') === 'account' || params?.get('from') === 'hq';
-
+      const started = captureAccountFlight();
       const draftLocal = loadBasketFromStorage();
+      const guestItems = started.accountId
+        ? guestPrescriptionsForAccountUpload(started.accountId)
+        : [];
 
-      // Prefer device draft unless HQ asked to load the account basket for edit
-      if (draftLocal.length > 0 && !forceAccount) {
-        if (!cancelled) {
-          setItems(draftLocal);
+      if (accountKey !== 'guest') {
+        let res: Awaited<ReturnType<typeof takeDrugBasketPrefetch>>;
+        try {
+          res = await takeDrugBasketPrefetch(accountKey);
+        } catch {
+          if (cancelled) return;
+          setItems((prev) => (dirtyRef.current && prev.length > 0 ? prev : draftLocal));
           setHydrated(true);
+          setCloudReady(false);
+          setLoadError('Could not load your list');
+          return;
+        }
+        if (cancelled) return;
+        const startedAfter = captureAccountFlight();
+        if (!res.ok) {
+          setItems((prev) => (dirtyRef.current && prev.length > 0 ? prev : draftLocal));
+          setHydrated(true);
+          setCloudReady(false);
+          setLoadError(res.error || 'Could not load your list');
+          return;
+        }
+        const listedId = res.accountId;
+        if (!cloudReadMatchesTab(startedAfter, listedId)) {
+          setItems((prev) => (dirtyRef.current && prev.length > 0 ? prev : draftLocal));
+          setHydrated(true);
+          setCloudReady(false);
+          setLoadError('Could not load your list');
+          return;
+        }
+        const cloudItems =
+          res.ok && res.basket?.items?.length ? cloudItemsToLocal(res.basket.items) : [];
+        let accountItems = cloudItems;
+        if (!accountItems.length) {
+          const localAccount = loadLocalAccountDrugBasket(accountKey);
+          if (localAccount?.items?.length) {
+            const now = new Date().toISOString();
+            const owner = ownerForNewPlan();
+            accountItems = localAccount.items.map((item) => ({
+              id: createPrescriptionId(),
+              name: item.name,
+              strength: item.strength,
+              form: (item.form as MedicationForm) || 'Tablet',
+              dosage: item.dosage,
+              quantity: item.quantity || undefined,
+              notes: item.notes || undefined,
+              createdAt: now,
+              updatedAt: now,
+              owner,
+            }));
+          }
+        }
+        const combined = combinePrescriptionLists(
+          accountItems,
+          combinePrescriptionLists(draftLocal, guestItems, startedAfter.accountId),
+          startedAfter.accountId,
+        );
+        if (!cancelled && accountFlightApplies(startedAfter)) {
+          loadedForUser.current = accountKey;
+          setItems((prev) => {
+            const merged = mergeDirtyPrescriptionsWithCloud(
+              combined,
+              prev,
+              dirtyRef.current,
+              startedAfter.accountId,
+            );
+            saveBasketToStorage(merged);
+            return merged;
+          });
+          setLoadedFromAccount(accountItems.length > 0);
+          setHydrated(true);
+          setCloudReady(true);
+          setLoadError(null);
+          if (cloudItems.length && !dirtyRef.current) {
+            setFeedback(`Loaded ${combined.length} medication(s) from My Insurance`);
+          }
         }
         return;
       }
 
-      // Signed-in: preload account basket into the tool
-      if (mi?.user && !mi.loading) {
-        const res = await getDrugBasketAction();
-        if (!cancelled && res.ok && res.basket?.items?.length) {
-          const mapped = cloudItemsToLocal(res.basket.items);
-          setItems(mapped);
-          saveBasketToStorage(mapped);
-          setLoadedFromAccount(true);
-          setHydrated(true);
-          setFeedback(`Loaded ${mapped.length} medication(s) from My Insurance`);
-          return;
-        }
-        const localAccount = loadLocalAccountDrugBasket(mi.user.id);
-        if (!cancelled && localAccount?.items?.length) {
-          const now = new Date().toISOString();
-          const mapped: PrescriptionItem[] = localAccount.items.map((item) => ({
-            id: createPrescriptionId(),
-            name: item.name,
-            strength: item.strength,
-            form: (item.form as MedicationForm) || 'Tablet',
-            dosage: item.dosage,
-            quantity: item.quantity || undefined,
-            notes: item.notes || undefined,
-            createdAt: now,
-            updatedAt: now,
-          }));
-          setItems(mapped);
-          saveBasketToStorage(mapped);
-          setLoadedFromAccount(true);
-          setHydrated(true);
-          return;
-        }
-      }
-
-      if (!cancelled) {
+      if (!cancelled && accountFlightApplies(started)) {
+        loadedForUser.current = accountKey;
         setItems(draftLocal);
         setHydrated(true);
+        setCloudReady(true);
+        setLoadError(null);
       }
     }
 
-    // Wait for auth to settle when provider is present
     if (mi?.loading) return;
+    if (loadedForUser.current === accountKey) return;
     void hydrate();
     return () => {
       cancelled = true;
     };
-  }, [mi?.user, mi?.loading]);
+  }, [accountKey, mi?.loading, retryNonce]);
 
   useEffect(() => {
     if (!hydrated) return;
+    if (boundAccount !== accountKey) return;
     saveBasketToStorage(items);
-  }, [items, hydrated]);
+  }, [items, hydrated, boundAccount, accountKey]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -188,6 +252,7 @@ export function PrescriptionDrugBasket() {
     const now = new Date().toISOString();
 
     if (editingId) {
+      dirtyRef.current = true;
       setItems((prev) =>
         prev.map((item) =>
           item.id === editingId
@@ -203,7 +268,9 @@ export function PrescriptionDrugBasket() {
         ...normalized,
         createdAt: now,
         updatedAt: now,
+        owner: ownerForNewPlan(),
       };
+      dirtyRef.current = true;
       setItems((prev) => [...prev, item]);
       setFeedback(`Added ${normalized.name} to your list`);
     }
@@ -236,6 +303,7 @@ export function PrescriptionDrugBasket() {
 
   function removeItem(id: string) {
     const target = items.find((i) => i.id === id);
+    dirtyRef.current = true;
     setItems((prev) => prev.filter((i) => i.id !== id));
     if (editingId === id) cancelEdit();
     setFeedback(target ? `Removed ${target.name}` : 'Medication removed');
@@ -243,6 +311,7 @@ export function PrescriptionDrugBasket() {
 
   async function clearAll() {
     // Clear only the on-device draft by default
+    dirtyRef.current = true;
     setItems([]);
     setConfirmClear(false);
     cancelEdit();
@@ -254,9 +323,15 @@ export function PrescriptionDrugBasket() {
         'Also delete the prescription basket saved in the My Insurance workspace?'
       );
       if (alsoCloud) {
-        const res = await deleteDrugBasketAction();
+        const bound = await bindSignedInWriteForFlight(captureAccountFlight(), mi.user.id);
+        if (!bound.ok) {
+          toast.error(bound.error);
+          return;
+        }
+        const res = await deleteDrugBasketAction(bound.accountId);
         if (res.ok) {
           clearLocalAccountDrugBasket();
+          clearDrugBasketPrefetch(mi.user.id);
           setLoadedFromAccount(false);
           toast.success('Account basket deleted');
         } else {
@@ -501,6 +576,25 @@ export function PrescriptionDrugBasket() {
                   ? '0 medications in your list'
                   : `${items.length} medication${items.length === 1 ? '' : 's'} in your list`}
             </p>
+            {loadError ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-rose-700">
+                <span>{loadError}</span>
+                <button
+                  type="button"
+                  className="rounded-lg border border-rose-200 bg-white px-2 py-1 font-medium text-rose-800 hover:bg-rose-50"
+                  onClick={() => {
+                    loadedForUser.current = null;
+                    clearDrugBasketPrefetch(accountKey);
+                    setLoadError(null);
+                    setHydrated(false);
+                    setCloudReady(false);
+                    setRetryNonce((n) => n + 1);
+                  }}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
           </div>
           {items.length > 0 && (
             <div className="print:hidden">
@@ -614,7 +708,7 @@ export function PrescriptionDrugBasket() {
                 sort_order: index,
               }))}
               className="h-12 flex-1 sm:flex-none sm:min-w-[200px]"
-              disabled={items.length === 0}
+              disabled={items.length === 0 || (Boolean(mi?.user) && !cloudReady)}
             />
             <Button
               type="button"
