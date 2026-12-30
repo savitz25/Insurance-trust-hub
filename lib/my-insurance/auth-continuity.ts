@@ -15,6 +15,7 @@ import {
 } from '@/lib/my-insurance/storage';
 import { activeAccountPartition, isOpaqueAccountId } from '@/lib/my-insurance/device-partition';
 import { filterGuestRowsForAccountUpload } from '@/lib/my-insurance/local-merge';
+import { savedProfilePath } from '@/lib/my-insurance/saved-keys';
 
 function planSlugKey(planId: string | null | undefined, slug: string): string {
   return `${planId || '_'}::${slug}`;
@@ -174,7 +175,7 @@ export function importCloudProvidersIntoLocal(
     const res = upsertSavedProvider({
       providerSlug: slug,
       providerName: row.provider_name || slug,
-      profilePath: `/providers/${slug}`,
+      profilePath: savedProfilePath(slug),
       planId: active.id,
       status: 'researching',
       shortlistPolicy: 'block',
@@ -186,7 +187,7 @@ export function importCloudProvidersIntoLocal(
       const retry = upsertSavedProvider({
         providerSlug: slug,
         providerName: row.provider_name || slug,
-        profilePath: `/providers/${slug}`,
+        profilePath: savedProfilePath(slug),
         planId: active.id,
         status: 'researching',
       });

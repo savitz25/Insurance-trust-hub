@@ -17,7 +17,7 @@ interface ZipSearchProps {
 export function ZipSearch({ className, defaultZip = '' }: ZipSearchProps) {
   const router = useRouter();
   const [zip, setZip] = useState(defaultZip);
-  const [types, setTypes] = useState<string[]>(['health', 'medicare']);
+  const [types, setTypes] = useState<string[]>([]);
   const [error, setError] = useState('');
   const errorId = 'home-zip-error';
 
@@ -33,7 +33,10 @@ export function ZipSearch({ className, defaultZip = '' }: ZipSearchProps) {
     if (digits) params.set('zip', digits);
     params.set('verified', 'true');
     if (types.length === 1) params.set('type', types[0]!);
-    else if (types.includes('health') || types.includes('medicare')) {
+    else if (
+      types.length > 0 &&
+      (types.includes('health') || types.includes('medicare'))
+    ) {
       params.set('specialty', 'Health');
     }
     const query = params.toString();

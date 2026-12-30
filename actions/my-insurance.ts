@@ -43,6 +43,7 @@ import {
 import { resolveLicenseFreshness } from '@/lib/providers/license-freshness';
 import { getRegulatorProfile } from '@/lib/regulators/labels';
 import { getProviderBySlug } from '@/lib/providers/queries';
+import { isInsurerSaveKey, savedProfilePath } from '@/lib/my-insurance/saved-keys';
 // provider lookup for reviews
 
 /**
@@ -102,7 +103,7 @@ export async function saveProviderAction(
     }
 
     revalidatePath(MY_INSURANCE_PATH);
-    revalidatePath(`/providers/${input.providerSlug}`);
+    revalidatePath(savedProfilePath(input.providerSlug));
 
     if (user.email) {
       void sendSavedProviderEmail({
@@ -135,7 +136,7 @@ export async function removeProviderAction(
 
     if (error) return { ok: false, error: 'Could not remove' };
     revalidatePath(MY_INSURANCE_PATH);
-    revalidatePath(`/providers/${providerSlug}`);
+    revalidatePath(savedProfilePath(providerSlug));
     return { ok: true };
   } catch {
     return { ok: false, error: 'Sign in required' };
@@ -972,7 +973,9 @@ export async function getMyInsuranceDashboardData(): Promise<MyInsuranceDashboar
 
   const savedProviders = (providersRes.data ?? []) as SavedProviderRow[];
   const freshnessItems: LicenseFreshnessItem[] = [];
-  const slugs = savedProviders.map((p) => p.provider_slug).filter(Boolean);
+  const slugs = savedProviders
+    .map((p) => p.provider_slug)
+    .filter((slug): slug is string => Boolean(slug) && !isInsurerSaveKey(slug));
   if (slugs.length) {
     const { data: licenseRows } = await supabase
       .from('providers')
@@ -1187,7 +1190,7 @@ export async function submitProviderReviewAction(
     }
 
     revalidatePath(MY_INSURANCE_PATH);
-    revalidatePath(`/providers/${input.providerSlug}`);
+    revalidatePath(savedProfilePath(input.providerSlug));
 
     if (user.email) {
       void sendReviewSubmittedEmail({

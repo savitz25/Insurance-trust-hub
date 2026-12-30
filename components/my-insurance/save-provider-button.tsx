@@ -50,6 +50,11 @@ import { ShortlistFullPanel } from '@/components/my-insurance/shortlist-full-pan
 import { captureTrustEvent } from '@/lib/analytics/trusthub';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import {
+  insurerSaveKey,
+  isInsurerSaveKey,
+  savedProfilePath,
+} from '@/lib/my-insurance/saved-keys';
 
 export type SaveProviderButtonProps = {
   providerSlug: string;
@@ -72,6 +77,8 @@ export type SaveProviderButtonProps = {
   defaultStatus?: ProviderResearchStatus;
   /** Compact card layout for directory grids */
   compact?: boolean;
+  /** Legal-insurer profiles save as insurer:<slug> (never collides with agencies). */
+  kind?: 'agency' | 'insurer';
 };
 
 function findLocalProvider(slug: string): SavedProvider | null {
@@ -96,7 +103,12 @@ export function SaveProviderButton({
   variant = 'outline',
   defaultStatus = 'shortlisted',
   compact = false,
+  kind = 'agency',
 }: SaveProviderButtonProps) {
+  const storageSlug =
+    kind === 'insurer' || isInsurerSaveKey(providerSlug)
+      ? insurerSaveKey(providerSlug)
+      : providerSlug;
   const mi = useMyInsuranceOptional();
   const intentGeneration = useRef(0);
   const [busy, setBusy] = useState(false);
@@ -125,8 +137,8 @@ export function SaveProviderButton({
   }, []);
 
   const refresh = useCallback(() => {
-    setLocal(findLocalProvider(providerSlug));
-  }, [providerSlug]);
+    setLocal(findLocalProvider(storageSlug));
+  }, [storageSlug]);
 
   useEffect(() => {
     refresh();
@@ -136,15 +148,15 @@ export function SaveProviderButton({
   }, [refresh]);
 
   useEffect(() => {
-    const abandon = () => clearInsuranceParentPending(providerSlug);
+    const abandon = () => clearInsuranceParentPending(storageSlug);
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') abandon();
     };
     const decision = recoverParentPending({
-      pending: readInsuranceParentPending(providerSlug),
+      pending: readInsuranceParentPending(storageSlug),
       now: Date.now(),
       pageOpen: document.visibilityState === 'visible',
-      locallySaved: Boolean(findLocalProvider(providerSlug)),
+      locallySaved: Boolean(findLocalProvider(storageSlug)),
     });
     if (decision === 'abandon') abandon();
     document.addEventListener('visibilitychange', onVisibility);
@@ -153,26 +165,28 @@ export function SaveProviderButton({
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', abandon);
     };
-  }, [providerSlug]);
+  }, [storageSlug]);
 
   useEffect(() => {
     const resume = () => {
-      const ticket = readHandoff(sessionStorage, providerSlug, Date.now());
+      const ticket = readHandoff(sessionStorage, storageSlug, Date.now());
       if (resumeDecision(ticket, document.visibilityState) === 'submit' && ticket) submitTicket(ticket);
     };
     resume();
     document.addEventListener('visibilitychange', resume);
     return () => document.removeEventListener('visibilitychange', resume);
-  }, [providerSlug, submitTicket]);
+  }, [storageSlug, submitTicket]);
+
+  const skipParentHandoff = isInsurerSaveKey(storageSlug);
 
   const baseInput = {
-    providerSlug,
+    providerSlug: storageSlug,
     providerName,
     city,
     state,
     licenseSummary,
     lines,
-    profilePath: `/providers/${providerSlug}` as const,
+    profilePath: savedProfilePath(storageSlug),
   };
 
   function captureSave(event: 'profile_saved' | 'profile_save_failed' | 'profile_unsaved') {
@@ -205,21 +219,21 @@ export function SaveProviderButton({
     try {
       const pageOpen = document.visibilityState === 'visible';
       const handoff = await prepareInsuranceParentHandoffAction({
-        providerSlug,
+        providerSlug: storageSlug,
         intent,
         pageOpen,
       });
-      const current = findLocalProvider(providerSlug);
+      const current = findLocalProvider(storageSlug);
       const stale =
         generation !== intentGeneration.current ||
         (intent === 'save' ? !current : Boolean(current));
       if (stale || !pageOpen || !handoff.ok) {
-        clearInsuranceParentPending(providerSlug);
+        clearInsuranceParentPending(storageSlug);
         return;
       }
       if (handoff.mode === 'continue') {
         const ticket: StoredHandoff = {
-          slug: providerSlug,
+          slug: storageSlug,
           target: handoff.target,
           continuationRef: handoff.continuationRef,
           intent: handoff.intent,
@@ -230,10 +244,10 @@ export function SaveProviderButton({
         if (document.visibilityState === 'visible') submitTicket(ticket);
         return;
       }
-      stashInsuranceParentPending(providerSlug, handoff.pending);
+      stashInsuranceParentPending(storageSlug, handoff.pending);
     } catch {
       if (generation === intentGeneration.current) {
-        clearInsuranceParentPending(providerSlug);
+        clearInsuranceParentPending(storageSlug);
       }
     } finally {
       setKeepOpen(false);
@@ -262,25 +276,25 @@ export function SaveProviderButton({
       }
       let cloudFailed = false;
       if (mi?.user) {
-        if (!mi.isProviderSaved(providerSlug)) {
+        if (!mi.isProviderSaved(storageSlug)) {
           const bound = await bindSignedInWriteForFlight(captureAccountFlight(), mi.user.id);
           if (!bound.ok) {
             cloudFailed = true;
           } else {
-            const cloud = await saveProviderAction({ providerSlug, providerName }, bound.accountId);
-            mi.markProviderSaved(providerSlug);
+            const cloud = await saveProviderAction({ providerSlug: storageSlug, providerName }, bound.accountId);
+            mi.markProviderSaved(storageSlug);
             cloudFailed = !cloud.ok;
           }
         }
       } else {
         stashPendingSaveAction({
           type: 'provider',
-          payload: { providerSlug, providerName },
+          payload: { providerSlug: storageSlug, providerName },
         });
       }
       const generation = intentGeneration.current + 1;
       intentGeneration.current = generation;
-      void stageParentIntent(generation, 'save');
+      if (!skipParentHandoff) void stageParentIntent(generation, 'save');
       toast.success(SAVE_ACKNOWLEDGEMENT);
       captureSave('profile_saved');
       if (cloudFailed) captureSave('profile_save_failed');
@@ -290,7 +304,7 @@ export function SaveProviderButton({
     }
   }
 
-  const saved = Boolean(local) || (mi?.user ? mi.isProviderSaved(providerSlug) : false);
+  const saved = Boolean(local) || (mi?.user ? mi.isProviderSaved(storageSlug) : false);
 
   async function handlePrimaryClick() {
     if (busy) return;
@@ -303,20 +317,20 @@ export function SaveProviderButton({
             toast.error(bound.error || 'Could not unsave');
             return;
           }
-          const cloud = await removeProviderAction(providerSlug, bound.accountId);
+          const cloud = await removeProviderAction(storageSlug, bound.accountId);
           if (!cloud.ok) {
             toast.error(cloud.error || 'Could not unsave');
             return;
           }
-          mi.unmarkProviderSaved(providerSlug);
-          removeProviderFromPlan(providerSlug);
+          mi.unmarkProviderSaved(storageSlug);
+          removeProviderFromPlan(storageSlug);
         } else {
-          removeProviderFromPlan(providerSlug);
-          removeGuestProvider(providerSlug);
+          removeProviderFromPlan(storageSlug);
+          removeGuestProvider(storageSlug);
         }
         const generation = intentGeneration.current + 1;
         intentGeneration.current = generation;
-        void stageParentIntent(generation, 'unsave');
+        if (!skipParentHandoff) void stageParentIntent(generation, 'unsave');
         toast.message(UNSAVE_ACKNOWLEDGEMENT);
         captureSave('profile_unsaved');
         refresh();
@@ -332,7 +346,7 @@ export function SaveProviderButton({
     if (result.ok && !getLastSaveError()) {
       const generation = intentGeneration.current + 1;
       intentGeneration.current = generation;
-      void stageParentIntent(generation, 'save');
+      if (!skipParentHandoff) void stageParentIntent(generation, 'save');
     }
     handleResult(result);
   }

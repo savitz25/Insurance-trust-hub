@@ -97,6 +97,21 @@ export const FALLBACK_PROVIDERS: Provider[] = Array.from({ length: 50 }, (_, i) 
   buildProvider(i)
 );
 
+/**
+ * Synthetic seed slugs retired from public /providers/[slug].
+ * Includes current FALLBACK_PROVIDERS plus historical generator slugs that
+ * may still sit in guest My Insurance storage.
+ */
+export const RETIRED_SYNTHETIC_SEED_SLUGS: ReadonlySet<string> = new Set([
+  ...FALLBACK_PROVIDERS.map((p) => p.slug),
+  'anchor-insurance-agency-albany-ny',
+  'crescent-insurance-group-dallas-tx',
+]);
+
+export function isRetiredSyntheticSeedSlug(slug: string | null | undefined): boolean {
+  return RETIRED_SYNTHETIC_SEED_SLUGS.has(String(slug || '').trim());
+}
+
 export function getFallbackProviderBySlug(slug: string): Provider | undefined {
   return FALLBACK_PROVIDERS.find((p) => p.slug === slug);
 }

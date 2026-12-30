@@ -68,6 +68,7 @@ export function isResolvedSimpleNameIdentity(result: InsuranceAskResult): boolea
 
 const controlClass = 'pointer-events-auto';
 const PROVIDER_HREF_PREFIX = '/providers/';
+const INSURER_HREF_PREFIX = '/insurers/';
 
 function resultsSummary(result: InsuranceAskResult): string | null {
   const insurerCount = result.counts.find((row) => /insurer/i.test(row.label));
@@ -114,7 +115,14 @@ function AskResultCard({
 }) {
   const matchLine = restingMatchLine(row, queriedIdentifier);
   const providerHref = row.href?.startsWith(PROVIDER_HREF_PREFIX) ? row.href : null;
-  const providerSlug = providerHref ? providerHref.slice(PROVIDER_HREF_PREFIX.length) : '';
+  const insurerHref = row.href?.startsWith(INSURER_HREF_PREFIX) ? row.href : null;
+  const saveHref = providerHref || insurerHref;
+  const providerSlug = providerHref
+    ? providerHref.slice(PROVIDER_HREF_PREFIX.length)
+    : insurerHref
+      ? insurerHref.slice(INSURER_HREF_PREFIX.length)
+      : '';
+  const saveKind = insurerHref ? 'insurer' : 'agency';
   const unlinkedAgency = row.entityClass === 'agency' && !row.href;
   return (
     <AskResultCardShell href={row.href}>
@@ -193,6 +201,14 @@ function AskResultCard({
         </p>
       ) : null}
       {matchLine ? <p data-ask-match-line className="mt-3 text-sm text-slate-500">{matchLine}</p> : null}
+      {row.credentialJurisdiction || row.recordedPlace ? (
+        <p className="mt-1 text-xs text-slate-500">
+          {row.credentialJurisdiction
+            ? `${row.credentialJurisdiction} credential jurisdiction — not office or service territory.`
+            : 'No service territory inferred.'}
+          {row.recordedPlace ? ` Recorded address ${row.recordedPlace} is not a service area.` : ''}
+        </p>
+      ) : null}
       {row.href || row.selectionHref || unlinkedAgency ? (
         <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
           {row.href ? (
@@ -205,7 +221,7 @@ function AskResultCard({
               {profileLabel(row)}
             </Link>
           ) : null}
-          {providerHref ? (
+          {saveHref ? (
             <div data-card-control className="pointer-events-auto">
               <SaveProviderButtonLazy
                 providerSlug={providerSlug}
@@ -215,6 +231,7 @@ function AskResultCard({
                 defaultStatus="shortlisted"
                 compact
                 className="min-h-11"
+                kind={saveKind}
               />
             </div>
           ) : null}
@@ -228,28 +245,6 @@ function AskResultCard({
           ) : null}
         </div>
       ) : null}
-      <details data-specialist-event="trace_open" data-card-control className={`${controlClass} mt-4 border-t border-[#E2E8F0] pt-1 text-sm`}>
-        <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium text-slate-500">How we matched this result</summary>
-        <div className="pb-2 text-[#1E293B]">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Trace this result</h4>
-          <dl className="mt-2 grid gap-2 sm:grid-cols-2">
-            <div><dt className="text-xs uppercase text-slate-500">Identity class</dt><dd>{row.entityClass}</dd></div>
-            <div><dt className="text-xs uppercase text-slate-500">Identity method</dt><dd className="[overflow-wrap:anywhere]">{row.matchEvidence ? `${row.matchEvidence.method}: ${row.matchEvidence.field} = ${row.matchEvidence.value}` : row.npn ? 'Exact NPN or canonical graph identity' : row.naicCode ? 'Exact NAIC company code' : 'Structured source match'}</dd></div>
-            <div><dt className="text-xs uppercase text-slate-500">Credential source</dt><dd className="[overflow-wrap:anywhere]">{row.sourceDataset ?? 'See accepted source family'}</dd></div>
-            <div><dt className="text-xs uppercase text-slate-500">Official/source date</dt><dd>{row.sourceObservedAt ?? 'Source clock unavailable'}</dd></div>
-            <div className="sm:col-span-2"><dt className="text-xs uppercase text-slate-500">Geography meaning</dt><dd>{row.credentialJurisdiction ? `${row.credentialJurisdiction} credential jurisdiction — not office or service territory` : 'No service territory inferred'}{row.recordedPlace ? ` Recorded address ${row.recordedPlace} is not a service area.` : ''}</dd></div>
-            {row.loas.length ? <div className="sm:col-span-2"><dt className="text-xs uppercase text-slate-500">LOA / credential class text</dt><dd className="[overflow-wrap:anywhere]">{row.loas.join('; ')}</dd></div> : null}
-            {row.planYear ? <div><dt className="text-xs uppercase text-slate-500">Marketplace plan year</dt><dd>{row.planYear}</dd></div> : null}
-            {row.evidenceFamily ? <div><dt className="text-xs uppercase text-slate-500">Evidence family</dt><dd>{row.evidenceFamily}</dd></div> : null}
-          </dl>
-          <p className="mt-3 text-sm leading-relaxed">
-            <span className="font-semibold">Why this matched. </span>
-            {row.whyMatched}
-          </p>
-          {row.publicationNote ? <p className="mt-2 text-xs">{row.publicationNote}</p> : null}
-          <p className="mt-3 text-xs text-slate-600">LOA is not appointment. Appointment is not employment or endorsement. Marketplace evidence is not a state license.</p>
-        </div>
-      </details>
     </AskResultCardShell>
   );
 }

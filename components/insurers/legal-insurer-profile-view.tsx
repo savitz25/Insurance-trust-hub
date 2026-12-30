@@ -15,6 +15,7 @@ import {
 import type { LegalInsurerProfileV1 } from "@/lib/national/legal-insurer-profile";
 import { insurerProfilePath } from "@/lib/national/legal-insurer-pilot";
 import type { Business, Replies } from "@/lib/customer-integration/public";
+import { SaveProviderButton } from "@/components/my-insurance/save-provider-button";
 
 export function LegalInsurerProfileView({
   row,
@@ -56,17 +57,25 @@ export function LegalInsurerProfileView({
               ? ` Published evidence currently includes ${jurisdictions}.`
               : ""}
           </p>
-          {customerEnabled ? (
-            <a
-              href={`/api/claim/handoff/${row.slug}`}
-              rel="nofollow"
-              data-ph-event="claim_started"
-              data-ph-surface="insurer_claim"
-              className="mt-5 inline-flex min-h-11 items-center rounded-md bg-[#0A2540] px-5 py-2 font-semibold text-white"
-            >
-              Claim this profile
-            </a>
-          ) : null}
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            <SaveProviderButton
+              providerSlug={row.slug}
+              providerName={row.canonical_legal_name}
+              kind="insurer"
+              defaultStatus="shortlisted"
+            />
+            {customerEnabled ? (
+              <a
+                href={`/api/claim/handoff/${row.slug}`}
+                rel="nofollow"
+                data-ph-event="claim_started"
+                data-ph-surface="insurer_claim"
+                className="inline-flex min-h-11 items-center rounded-md bg-[#0A2540] px-5 py-2 font-semibold text-white"
+              >
+                Own this business? Claim listing
+              </a>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -178,35 +187,42 @@ export function LegalInsurerProfileView({
           </ul>
         </section>
 
-        <section className="space-y-2">
-          <h2 className="text-xl font-semibold text-[#0A2540]">
-            What this evidence means
-          </h2>
-          <p className="text-sm leading-relaxed">{WHAT_THIS_MEANS}</p>
-        </section>
+        <details className="rounded-lg border p-4">
+          <summary className="cursor-pointer min-h-11 font-medium text-sm">
+            Evidence & source details
+          </summary>
+          <div className="mt-4 space-y-6">
+            <section className="space-y-2">
+              <h2 className="text-xl font-semibold text-[#0A2540]">
+                What this evidence means
+              </h2>
+              <p className="text-sm leading-relaxed">{WHAT_THIS_MEANS}</p>
+            </section>
 
-        <section className="space-y-2">
-          <h2 className="text-xl font-semibold text-[#0A2540]">
-            What this evidence does not mean
-          </h2>
-          <ul className="list-disc pl-5 space-y-2 text-sm leading-relaxed">
-            {WHAT_THIS_DOES_NOT_MEAN.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-            <li>{ABSENCE_NOT_NEVER_EXAMINED}</li>
-          </ul>
-        </section>
+            <section className="space-y-2">
+              <h2 className="text-xl font-semibold text-[#0A2540]">
+                What this evidence does not mean
+              </h2>
+              <ul className="list-disc pl-5 space-y-2 text-sm leading-relaxed">
+                {WHAT_THIS_DOES_NOT_MEAN.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+                <li>{ABSENCE_NOT_NEVER_EXAMINED}</li>
+              </ul>
+            </section>
 
-        <section className="space-y-2">
-          <h2 className="text-xl font-semibold text-[#0A2540]">
-            Source coverage
-          </h2>
-          <ul className="list-disc pl-5 space-y-2 text-sm text-muted-foreground leading-relaxed">
-            {profile.limitations.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        </section>
+            <section className="space-y-2">
+              <h2 className="text-xl font-semibold text-[#0A2540]">
+                Source coverage
+              </h2>
+              <ul className="list-disc pl-5 space-y-2 text-sm text-muted-foreground leading-relaxed">
+                {profile.limitations.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </section>
+          </div>
+        </details>
 
         <section className="space-y-2">
           <h2 className="text-xl font-semibold text-[#0A2540]">

@@ -59,6 +59,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { useRouter } from 'next/navigation';
+import { isRetiredSyntheticSeedSlug } from '@/lib/providers/fallback-data';
+import { isInsurerSaveKey, savedProfilePath } from '@/lib/my-insurance/saved-keys';
 
 /**
  * Phase A guest-first Insurance HQ — durable plan + shortlist in localStorage.
@@ -126,7 +128,9 @@ export function GuestInsuranceHq() {
   const shortlisted = useMemo(() => getShortlisted(providers), [providers]);
 
   function loadShortlistIntoCompare() {
-    const list = getShortlisted(providers).slice(0, 4);
+    const list = getShortlisted(providers)
+      .filter((p) => !isInsurerSaveKey(p.providerSlug))
+      .slice(0, 4);
     if (list.length < 2) {
       toast.error('Shortlist at least 2 agencies to compare');
       return;
@@ -622,18 +626,26 @@ function ProviderList({
 }) {
   return (
     <ul className="space-y-3">
-      {items.map((p) => (
+      {items.map((p) => {
+        const retired = isRetiredSyntheticSeedSlug(p.providerSlug);
+        const insurer = isInsurerSaveKey(p.providerSlug);
+        const href = retired ? '/directory' : savedProfilePath(p.providerSlug);
+        return (
         <li
           key={p.id}
           className="flex flex-col gap-3 rounded-xl border bg-white p-4 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="min-w-0">
-            <Link
-              href={p.profilePath || `/providers/${p.providerSlug}`}
-              className="font-semibold text-slate-900 hover:text-[#0284C7] hover:underline"
-            >
-              {p.providerName}
-            </Link>
+            {retired ? (
+              <p className="font-semibold text-slate-900">{p.providerName}</p>
+            ) : (
+              <Link
+                href={href}
+                className="font-semibold text-slate-900 hover:text-[#0284C7] hover:underline"
+              >
+                {p.providerName}
+              </Link>
+            )}
             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
               {p.city || p.state ? (
                 <span className="inline-flex items-center gap-1">
@@ -641,7 +653,15 @@ function ProviderList({
                   {[p.city, p.state].filter(Boolean).join(', ')}
                 </span>
               ) : null}
-              {p.licenseSummary ? (
+              {retired ? (
+                <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-900">
+                  This sample listing is no longer available
+                </span>
+              ) : insurer ? (
+                <span className="inline-flex items-center rounded-full bg-[#E0F2FE] px-2 py-0.5 font-medium text-[#0A2540]">
+                  Legal insurer
+                </span>
+              ) : p.licenseSummary ? (
                 <span className="inline-flex items-center rounded-full bg-[#E0F2FE] px-2 py-0.5 font-medium text-[#0A2540]">
                   {p.licenseSummary}
                 </span>
@@ -670,14 +690,17 @@ function ProviderList({
                 </option>
               ))}
             </select>
-            <CompareProviderButton
-              providerSlug={p.providerSlug}
-              providerName={p.providerName}
-              size="sm"
-            />
+            {insurer ? null : (
+              <CompareProviderButton
+                providerSlug={p.providerSlug}
+                providerName={p.providerName}
+                size="sm"
+              />
+            )}
             <Button variant="outline" size="sm" asChild>
-              <Link href={p.profilePath || `/providers/${p.providerSlug}`}>
-                Profile <ExternalLink className="ml-1 h-3.5 w-3.5" aria-hidden />
+              <Link href={href}>
+                {retired ? 'Browse directory' : 'Profile'}{' '}
+                <ExternalLink className="ml-1 h-3.5 w-3.5" aria-hidden />
               </Link>
             </Button>
             <Button
@@ -692,7 +715,8 @@ function ProviderList({
             </Button>
           </div>
         </li>
-      ))}
+        );
+      })}
     </ul>
   );
 }
