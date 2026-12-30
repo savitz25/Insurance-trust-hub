@@ -8,7 +8,7 @@ const queries = readFileSync(join(process.cwd(), 'lib/providers/queries.ts'), 'u
 
 test('providers API county filter is one launch county id', () => {
   const filter = providerApiCountyFilter({ id: 'miami_dade' });
-  assert.equal(filter, 'contact->>launch_county_id.eq.miami_dade');
+  assert.equal(filter, 'launch_county_id.eq.miami_dade');
   assert.equal(filter.includes('ilike'), false);
   assert.equal(filter.includes('county.eq'), false);
   assert.equal(filter.includes(','), false);

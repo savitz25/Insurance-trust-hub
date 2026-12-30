@@ -126,6 +126,10 @@ export type Database = {
           contact: ContactInfo;
           created_at: string;
           updated_at: string;
+          /** Generated STORED from contact.address.zip. Query this so PostgREST can use btree. */
+          address_zip?: string | null;
+          /** Generated STORED from contact.launch_county_id. Query this so PostgREST can use btree. */
+          launch_county_id?: string | null;
         };
         Insert: {
           id?: string;
