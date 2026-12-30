@@ -26,12 +26,17 @@ function profileLabel(row: AskCard): string {
 }
 
 /** Resting line only. The full whyMatched sentence stays in the match disclosure. */
-function restingMatchLine(row: AskCard): string | null {
+function restingMatchLine(
+  row: AskCard,
+  queriedIdentifier?: InsuranceAskResult['parsed']['query']['identifier'],
+): string | null {
   const field = row.matchEvidence?.field;
   const named = field === 'legal_name' || field === 'display_name' || field === 'canonical_legal_name';
   if (!named) return null;
-  if (row.npn) return 'Matched by company name and NPN.';
-  if (row.naicCode) return 'Matched by company name and NAIC company code.';
+  if (queriedIdentifier?.type === 'npn' && row.npn) return 'Matched by company name and NPN.';
+  if (queriedIdentifier?.type === 'naic_company_code' && row.naicCode) {
+    return 'Matched by company name and NAIC company code.';
+  }
   return 'Matched by company name.';
 }
 
@@ -65,6 +70,11 @@ const controlClass = 'pointer-events-auto';
 const PROVIDER_HREF_PREFIX = '/providers/';
 
 function resultsSummary(result: InsuranceAskResult): string | null {
+  const insurerCount = result.counts.find((row) => /insurer/i.test(row.label));
+  const agencyCount = result.counts.find((row) => /agenc/i.test(row.label));
+  if (insurerCount && agencyCount) {
+    return `${insurerCount.value.toLocaleString('en-US')} matching insurers · ${agencyCount.value.toLocaleString('en-US')} matching agencies.`;
+  }
   if (result.results.length) {
     const total = result.pagination.total || result.results.length;
     const noun =
@@ -95,8 +105,14 @@ function broadenedClassNote(result: InsuranceAskResult): string | null {
   );
 }
 
-function AskResultCard({ row }: { row: AskCard }) {
-  const matchLine = restingMatchLine(row);
+function AskResultCard({
+  row,
+  queriedIdentifier,
+}: {
+  row: AskCard;
+  queriedIdentifier?: InsuranceAskResult['parsed']['query']['identifier'];
+}) {
+  const matchLine = restingMatchLine(row, queriedIdentifier);
   const providerHref = row.href?.startsWith(PROVIDER_HREF_PREFIX) ? row.href : null;
   const providerSlug = providerHref ? providerHref.slice(PROVIDER_HREF_PREFIX.length) : '';
   const unlinkedAgency = row.entityClass === 'agency' && !row.href;
@@ -302,7 +318,7 @@ export function AskInsuranceResultView({ result }: { result: InsuranceAskResult 
         <ol className="grid list-none gap-4">
           {result.results.map((row) => (
             <li key={`${row.entityId}:${row.evidenceFamily ?? ''}:${row.planYear ?? ''}:${row.sourceObservedAt ?? ''}`} className="min-w-0">
-              <AskResultCard row={row} />
+              <AskResultCard row={row} queriedIdentifier={q.identifier} />
             </li>
           ))}
         </ol>
@@ -410,7 +426,9 @@ export function AskInsuranceResultView({ result }: { result: InsuranceAskResult 
                   </li>
                 ))}
               </ul>
-              <p className="mt-3 text-xs text-[#1E293B]">{result.counts[0]?.grain}</p>
+              <p className="mt-3 text-xs text-[#1E293B]">
+                {[...new Set(result.counts.map((row) => row.grain).filter(Boolean))].join(' · ')}
+              </p>
             </section>
           ) : null}
         </details>

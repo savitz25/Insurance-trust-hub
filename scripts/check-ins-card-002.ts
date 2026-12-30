@@ -174,7 +174,8 @@ check('a profile card is interactive and an unlinked card is not', () => {
   assert.ok(profileHtml.indexOf('Florida agency credential') < profileHtml.indexOf('Phone: '));
   assert.match(profileHtml, /Phone: .*\(727\) 555-0100/);
   assert.match(profileHtml, /hello@1st-american\.example/);
-  assert.ok(profileHtml.indexOf('Matched by company name and NPN.') < profileHtml.indexOf('View company profile →'));
+  assert.ok(profileHtml.indexOf('Matched by company name.') < profileHtml.indexOf('View company profile →'));
+  assert.equal(profileHtml.includes('Matched by company name and NPN.'), false);
   assert.ok(profileHtml.indexOf('View company profile →') < profileHtml.indexOf('Select this identity and continue'));
   assert.ok(profileHtml.indexOf('How we matched this result') < profileHtml.indexOf('Trace this result'));
   assert.ok(profileHtml.indexOf('Trace this result') < profileHtml.indexOf('Why this matched'));

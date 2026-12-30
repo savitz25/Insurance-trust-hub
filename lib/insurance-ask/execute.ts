@@ -621,6 +621,8 @@ async function lookupNaic(parsed: ParsedInsuranceAsk, started: number): Promise<
 
 const UNPUBLISHED_NAIC =
   'InsuranceTrustHub has not published a legal-insurer research profile for this NAIC company code. Graph identity may still exist. Absence of a public page is not a finding about the company.';
+/** Page 1 of a broadened insurer query shows at most this many Wave-1 /insurers/ cards. */
+const WAVE1_INSURER_PAGE1_CAP = 5;
 
 // TH-DISCOVERY-GEN-001: shared RESULTS-FIRST broadening -- an unsupported mass-cohort request for
 // a NON-agency class (legal insurer, individual producer/person) never dead-ends with zero
@@ -643,28 +645,18 @@ async function broadenUnsupportedClassToAgencies(
   sameClassAsWave1 = false,
 ): Promise<InsuranceAskResult> {
   if (state) {
-    // INS-UX-NAV-SEARCH-001: insurer-broadening page 1 prefers published Wave-1 /insurers/
-    // profiles (and published directory agencies) over unlinked alphabetical graph rows.
-    if (sameClassAsWave1 && (parsed.query.page ?? 1) === 1) {
-      const national = wave1NationalFallback(parsed, started, reason, originalClassNoun, state, sameClassAsWave1);
-      const directory = await broadenAgencyToPublicDirectory(parsed, started, state, parsed.query.requestedCity);
-      const pageSize = parsed.query.pageSize ?? INSURANCE_ASK_PAGE_SIZE;
-      const combined = [...(national?.results ?? []), ...(directory?.results ?? [])].slice(0, pageSize);
-      if (combined.length) {
-        const base = national ?? directory!;
-        base.results = combined;
-        base.limitations = [reason, ...base.limitations.filter((item, index, all) => all.indexOf(item) === index)];
-        base.parsed = withLoaMismatchDisclosure(parsed, parsed.query.linesOfAuthority);
-        base.coverageState = 'PARTIAL';
-        base.pagination = {
-          ...base.pagination,
-          page: 1,
-          pageSize,
-          total: Math.max(national?.pagination.total ?? 0, directory?.pagination.total ?? combined.length, combined.length),
-          hasMore: (national?.pagination.hasMore ?? false) || (directory?.pagination.hasMore ?? false) || combined.length >= pageSize,
-        };
-        return base;
-      }
+    // INS-UX-NAV-SEARCH-001-FIX-001: mix Wave-1 /insurers/ cards with saveable directory
+    // agencies only when the directory actually has published listings. Fixture sources
+    // with an empty directory keep the labeled agency-graph broadening path.
+    if (sameClassAsWave1) {
+      const mixed = await mixPublishedInsurersWithDirectoryAgencies(
+        parsed,
+        started,
+        state,
+        reason,
+        originalClassNoun,
+      );
+      if (mixed) return mixed;
     }
     const broaderParsed: ParsedInsuranceAsk = { ...parsed, query: { ...parsed.query, entityClass: 'agency', nameQuery: undefined, mode: 'entity' } };
     const broader = await listAgencies(broaderParsed, started, false);
@@ -792,6 +784,64 @@ function wave1NationalFallback(
   national.coverageState = 'PARTIAL';
   national.parsed = withLoaMismatchDisclosure(parsed, parsed.query.linesOfAuthority);
   return national;
+}
+
+async function mixPublishedInsurersWithDirectoryAgencies(
+  parsed: ParsedInsuranceAsk,
+  started: number,
+  state: string,
+  reason: string,
+  originalClassNoun: string,
+): Promise<InsuranceAskResult | undefined> {
+  const page = parsed.query.page ?? 1;
+  const pageSize = parsed.query.pageSize ?? INSURANCE_ASK_PAGE_SIZE;
+  const national = wave1NationalFallback(parsed, started, reason, originalClassNoun, state, true);
+  const wave1 = (national?.results ?? []).slice(0, WAVE1_INSURER_PAGE1_CAP);
+  if (!wave1.length) return undefined;
+  const agenciesOnPage1 = Math.max(0, pageSize - wave1.length);
+  const offset = page === 1 ? 0 : agenciesOnPage1 + (page - 2) * pageSize;
+  const limit = page === 1 ? agenciesOnPage1 : pageSize;
+  const directory = await loadPublishedDirectoryPage(state, parsed.query.requestedCity, limit, offset);
+  if (!directory || (page === 1 && !directory.results.length) || (page > 1 && !(directory.total > 0))) {
+    return undefined;
+  }
+  const combined = page === 1 ? [...wave1, ...directory.results] : directory.results;
+  const mixedTotal = wave1.length + directory.total;
+  const classes = new Set(combined.map((row) => row.entityClass));
+  const base = national ?? emptyBase(parsed, started);
+  base.results = combined;
+  base.entityClass = classes.size === 1 ? (combined[0]?.entityClass ?? null) : null;
+  base.counts = [
+    {
+      label: 'Matching insurers',
+      value: wave1.length,
+      grain: 'Wave-1 published legal-insurer profiles; not a state authorized-company census',
+    },
+    {
+      label: 'Matching agencies',
+      value: directory.total,
+      grain: 'Verified public-directory listings; not legal insurers',
+    },
+  ];
+  base.limitations = [
+    reason,
+    'Published Wave-1 legal-insurer profiles and published public-directory agency listings are mixed on this result. Insurer counts and agency counts stay separate. Directory agencies are not legal insurers.',
+    ...base.limitations.filter((item, index, all) => all.indexOf(item) === index),
+  ];
+  base.parsed = withLoaMismatchDisclosure(parsed, parsed.query.linesOfAuthority);
+  base.coverageState = 'PARTIAL';
+  base.pagination = {
+    page,
+    pageSize,
+    total: mixedTotal,
+    hasMore: page * pageSize < mixedTotal,
+  };
+  base.provenance = {
+    ...base.provenance,
+    grain: 'Mixed Wave-1 legal-insurer profiles and verified public-directory agencies',
+    sourceFamily: 'Wave-1 published legal insurers and InsuranceTrustHub verified public agency directory',
+  };
+  return base;
 }
 
 async function listInsurers(parsed: ParsedInsuranceAsk, started: number): Promise<InsuranceAskResult> {
@@ -987,7 +1037,7 @@ async function listAgencies(
   const official = Boolean(q.loaAsOfficialObservation && state && state !== 'FL' && q.linesOfAuthority?.length);
   if (official) return listAgenciesOfficialLoa(parsed, started);
 
-  if (!q.nameQuery) {
+  if (!q.nameQuery && !q.linesOfAuthority?.length) {
     const published = await listPublishedDirectoryAgencies(parsed, started, state);
     if (published) return published;
   }
@@ -1059,29 +1109,20 @@ async function listAgencies(
   return result;
 }
 
-/**
- * INS-UX-NAV-SEARCH-001: page-1 (and later pages) of a broad state discovery prefer published
- * /providers/<slug> directory listings over unlinked alphabetical national_entities rows.
- * Returns undefined when the directory has nothing so listAgencies can fall through to the graph.
- */
-async function listPublishedDirectoryAgencies(
-  parsed: ParsedInsuranceAsk,
-  started: number,
-  state: string | undefined,
-): Promise<InsuranceAskResult | undefined> {
-  if (!state) return undefined;
+async function loadPublishedDirectoryPage(
+  state: string,
+  city: string | undefined,
+  limit: number,
+  offset: number,
+): Promise<{ results: AskCard[]; total: number; place: string } | undefined> {
   try {
     const { getProviders } = await import('@/lib/providers/queries');
-    const pageSize = parsed.query.pageSize ?? INSURANCE_ASK_PAGE_SIZE;
-    const page = parsed.query.page;
-    const offset = (page - 1) * pageSize;
-    const city = parsed.query.requestedCity;
     const byCity = city
-      ? await getProviders({ city: city.toUpperCase(), limit: pageSize, offset })
+      ? await getProviders({ city: city.toUpperCase(), limit, offset })
       : { providers: [], total: 0 };
-    const usedCity = byCity.providers.length > 0;
-    const chosen = usedCity ? byCity : await getProviders({ state, limit: pageSize, offset });
-    if (!chosen.providers.length) return undefined;
+    const usedCity = byCity.total > 0 || byCity.providers.length > 0;
+    const chosen = usedCity ? byCity : await getProviders({ state, limit, offset });
+    if (!chosen.providers.length && !(chosen.total > 0)) return undefined;
     const place = usedCity && city ? `${city}, ${state}` : state;
     const results: AskCard[] = chosen.providers.map((p) => ({
       entityId: p.id,
@@ -1100,25 +1141,44 @@ async function listPublishedDirectoryAgencies(
       publicationNote: 'PUBLIC_PROFILE',
       whyMatched: `Published public-directory listing for ${place}. A recorded address is not a confirmed service area, license, or line of authority.`,
     }));
-    const result = finish(
-      parsed,
-      results,
-      chosen.total,
-      started,
-      `Published verified agency directory for ${place} (preferred over unlinked graph identities)`,
-    );
-    result.provenance.sourceFamily = 'InsuranceTrustHub verified public agency directory';
-    result.provenance.geographyMeaning = `Recorded public-directory address in ${place}; not service territory`;
-    result.limitations = [
-      `These results are published public-directory listings with verified /providers/ profiles, not the full alphabetical credential graph. A recorded address is not a confirmed service area.`,
-      ...result.limitations,
-    ];
-    result.coverageState = 'PARTIAL';
-    result.entityClass = 'agency';
-    return result;
+    return { results, total: chosen.total, place };
   } catch {
     return undefined;
   }
+}
+
+/**
+ * INS-UX-NAV-SEARCH-001: page-1 (and later pages) of a broad state discovery prefer published
+ * /providers/<slug> directory listings over unlinked alphabetical national_entities rows.
+ * Returns undefined when the directory has nothing so listAgencies can fall through to the graph.
+ */
+async function listPublishedDirectoryAgencies(
+  parsed: ParsedInsuranceAsk,
+  started: number,
+  state: string | undefined,
+): Promise<InsuranceAskResult | undefined> {
+  if (!state) return undefined;
+  const pageSize = parsed.query.pageSize ?? INSURANCE_ASK_PAGE_SIZE;
+  const page = parsed.query.page;
+  const offset = (page - 1) * pageSize;
+  const loaded = await loadPublishedDirectoryPage(state, parsed.query.requestedCity, pageSize, offset);
+  if (!loaded?.results.length) return undefined;
+  const result = finish(
+    parsed,
+    loaded.results,
+    loaded.total,
+    started,
+    `Published verified agency directory for ${loaded.place} (preferred over unlinked graph identities)`,
+  );
+  result.provenance.sourceFamily = 'InsuranceTrustHub verified public agency directory';
+  result.provenance.geographyMeaning = `Recorded public-directory address in ${loaded.place}; not service territory`;
+  result.limitations = [
+    `These results are published public-directory listings with verified /providers/ profiles, not the full alphabetical credential graph. A recorded address is not a confirmed service area.`,
+    ...result.limitations,
+  ];
+  result.coverageState = 'PARTIAL';
+  result.entityClass = 'agency';
+  return result;
 }
 
 /**

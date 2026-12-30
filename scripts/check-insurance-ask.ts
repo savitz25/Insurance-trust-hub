@@ -90,6 +90,10 @@ assert(clarificationRecovery.some((a) => a.destination === '/florida'), 'clarifi
 assert(clarificationRecovery.some((a) => a.destination === '/directory'), 'clarification recovery includes /directory');
 assert(clarificationRecovery.some((a) => /naic\.org/i.test(a.destination)), 'clarification recovery includes NAIC');
 
+assert(recoveryFor(floridaBlue.query).some((a) => a.destination === '/florida'), 'florida blue recovery includes /florida');
+const floridaMystery = q('florida zyxwvut insurance');
+assert(recoveryFor(floridaMystery.query).some((a) => a.destination === '/florida'), 'florida name-clarification recovery includes /florida');
+
 // AGENCY + LOA
 const loa = q('Show Florida-credentialed agencies with Property and Casualty authority.');
 assert(loa.query.entityClass === 'agency', 'P+C agency');

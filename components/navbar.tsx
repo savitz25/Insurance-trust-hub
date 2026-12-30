@@ -9,6 +9,7 @@ import { SwitchHubMenu } from '@/components/switch-hub-menu';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import { listSavedProviderSlugsAction, signOutAction } from '@/actions/my-insurance';
 import { normalizeCloudSlugList } from '@/lib/my-insurance/account-upload';
+import { guestSavedCount } from '@/lib/my-insurance/storage';
 import { INSURANCE_HEADER_NAV } from '@/lib/design/insurance-design-system';
 import { navLinkActive } from '@/lib/nav/primary-nav';
 import { toast } from 'sonner';
@@ -38,7 +39,7 @@ export function Navbar() {
 
   const signedIn = Boolean(mi?.user);
   const authReady = !mi?.loading;
-  const showBadge = authReady && signedIn && accountBadge > 0;
+  const showBadge = authReady && accountBadge > 0;
 
   useEffect(() => {
     setOpen(false);
@@ -49,7 +50,7 @@ export function Navbar() {
     let cancelled = false;
     async function syncAccountBadge() {
       if (!mi?.user) {
-        if (!cancelled) setAccountBadge(0);
+        if (!cancelled) setAccountBadge(guestSavedCount());
         return;
       }
       try {
@@ -106,7 +107,7 @@ export function Navbar() {
   async function handleSignOut() {
     await mi?.signOutLocal();
     await signOutAction();
-    setAccountBadge(0);
+    setAccountBadge(guestSavedCount());
     toast.message('Signed out — research stays on this device');
     router.refresh();
     setOpen(false);

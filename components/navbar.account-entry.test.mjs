@@ -26,6 +26,10 @@ test('header consumer-account controls reach Ask sign-in once per surface', () =
     navbar,
     /href="\/my-insurance"[\s\S]*className="th-btn-secondary shrink-0 whitespace-nowrap"[\s\S]*My Insurance[\s\S]*accountBadge/,
   );
+  assert.match(navbar, /const showBadge = authReady && accountBadge > 0/);
+  assert.match(navbar, /guestSavedCount\(\)/);
+  assert.match(navbar, /className="th-header-mobile-actions"[\s\S]*aria-label="My Insurance"[\s\S]*accountBadge/);
+  assert.match(navbar, /className="th-drawer-link"[\s\S]*My Insurance[\s\S]*accountBadge/);
 });
 
 test('onward account link reaches Ask sign-in and keeps the device-only explanation', () => {
