@@ -18,6 +18,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import {
   clearResearchWalletLocal,
+  clearWalletUnsynced,
   finalizeWalletGuestClaim,
   loadResearchWallet,
   mergeSignedInWalletFromGuest,
@@ -101,16 +102,18 @@ export function ResearchWalletPanel() {
         if (fitted.hadCloud || fitted.hasRows) {
           const saved = saveResearchWallet(fitted.wallet, {
             preserveUpdatedAt: fitted.hadCloud,
+            skipUnsynced: true,
           });
           if (!saved.ok) return;
           const cloudSave = await saveResearchWalletCloudAction(
-            loadResearchWallet(),
+            fitted.wallet,
             bound.accountId,
           );
           if (cancelled || !accountFlightApplies(started)) {
             return;
           }
           if (cloudSave.ok) {
+            clearWalletUnsynced(bound.accountId);
             finalizeWalletGuestClaim(bound.accountId, fitted.leftover);
           }
           setWallet(loadResearchWallet());
@@ -143,12 +146,29 @@ export function ResearchWalletPanel() {
         toast.error(bound.error);
         return;
       }
-      const local = loadResearchWallet();
-      const res = await saveResearchWalletCloudAction(local, bound.accountId);
+      const read = await getResearchWalletCloudAction();
+      const listedId = read.ok ? read.accountId : null;
+      if (!read.ok || !cloudReadMatchesTab(started, listedId)) {
+        toast.error(read.ok ? 'Could not store research wallet' : read.error);
+        return;
+      }
+      const fitted = mergeSignedInWalletFromGuest(bound.accountId, read.payload);
+      const localSave = saveResearchWallet(fitted.wallet, {
+        preserveUpdatedAt: fitted.hadCloud,
+        skipUnsynced: true,
+      });
+      if (!localSave.ok) {
+        toast.error(localSave.error);
+        return;
+      }
+      const res = await saveResearchWalletCloudAction(fitted.wallet, bound.accountId);
       if (!res.ok) {
         toast.error(res.error);
         return;
       }
+      clearWalletUnsynced(bound.accountId);
+      finalizeWalletGuestClaim(bound.accountId, fitted.leftover);
+      setWallet(loadResearchWallet());
       toast.success('Research wallet stored in the My Insurance workspace');
     } finally {
       setSyncing(false);
@@ -462,8 +482,20 @@ async function syncToCloudQuiet(
     const started = captureAccountFlight();
     const bound = await bindSignedInWriteForFlight(started, user.id);
     if (!bound.ok) return;
-    await saveResearchWalletCloudAction(loadResearchWallet(), bound.accountId);
+    const read = await getResearchWalletCloudAction();
+    const listedId = read.ok ? read.accountId : null;
+    if (!read.ok || !cloudReadMatchesTab(started, listedId)) return;
+    const fitted = mergeSignedInWalletFromGuest(bound.accountId, read.payload);
+    const localSave = saveResearchWallet(fitted.wallet, {
+      preserveUpdatedAt: fitted.hadCloud,
+      skipUnsynced: true,
+    });
+    if (!localSave.ok) return;
+    const res = await saveResearchWalletCloudAction(fitted.wallet, bound.accountId);
+    if (!res.ok) return;
+    clearWalletUnsynced(bound.accountId);
+    finalizeWalletGuestClaim(bound.accountId, fitted.leftover);
   } catch {
-    // local remains source of truth
+    // local remains source of truth; unsynced marker stays
   }
 }

@@ -5,12 +5,19 @@ import { BookmarkPlus, Check, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import {
+  clearWalletUnsynced,
+  finalizeWalletGuestClaim,
+  mergeSignedInWalletFromGuest,
   saveExplorerSessionToWallet,
+  saveResearchWallet,
   upsertWalletPlan,
   type WalletSavedPlan,
 } from '@/lib/my-insurance/research-wallet';
-import { saveResearchWalletCloudAction } from '@/actions/my-insurance';
-import { captureAccountFlight } from '@/lib/my-insurance/account-upload';
+import {
+  getResearchWalletCloudAction,
+  saveResearchWalletCloudAction,
+} from '@/actions/my-insurance';
+import { captureAccountFlight, cloudReadMatchesTab } from '@/lib/my-insurance/account-upload';
 import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
 import { trackMarketplaceEvent } from '@/lib/marketplace/analytics';
 import { toast } from 'sonner';
@@ -83,9 +90,34 @@ export function SaveResearchWalletButton(props: Props) {
       }
 
       if (mi?.user) {
-        const { loadResearchWallet } = await import('@/lib/my-insurance/research-wallet');
-        const bound = await bindSignedInWriteForFlight(captureAccountFlight(), mi.user.id);
-        if (bound.ok) await saveResearchWalletCloudAction(loadResearchWallet(), bound.accountId);
+        const started = captureAccountFlight();
+        const bound = await bindSignedInWriteForFlight(started, mi.user.id);
+        if (!bound.ok) {
+          toast.error(bound.error || 'Could not store in My Insurance');
+          return;
+        }
+        const read = await getResearchWalletCloudAction();
+        const listedId = read.ok ? read.accountId : null;
+        if (!read.ok || !cloudReadMatchesTab(started, listedId)) {
+          toast.error(read.ok ? 'Could not store in My Insurance' : read.error);
+          return;
+        }
+        const fitted = mergeSignedInWalletFromGuest(bound.accountId, read.payload);
+        const localSave = saveResearchWallet(fitted.wallet, {
+          preserveUpdatedAt: fitted.hadCloud,
+          skipUnsynced: true,
+        });
+        if (!localSave.ok) {
+          toast.error(localSave.error);
+          return;
+        }
+        const cloudSave = await saveResearchWalletCloudAction(fitted.wallet, bound.accountId);
+        if (!cloudSave.ok) {
+          toast.error(cloudSave.error || 'Could not store in My Insurance');
+          return;
+        }
+        clearWalletUnsynced(bound.accountId);
+        finalizeWalletGuestClaim(bound.accountId, fitted.leftover);
       }
 
       setSaved(true);

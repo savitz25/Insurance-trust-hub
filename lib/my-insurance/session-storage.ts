@@ -1,6 +1,6 @@
 import type { ResearchSessionInput, ResearchSessionRow } from '@/lib/my-insurance/types';
 import { GUEST_RESEARCH_SESSIONS_KEY } from '@/lib/my-insurance/constants';
-import { pullOverflowRows, pushAccountOverflow } from '@/lib/my-insurance/account-overflow';
+import { loadAccountOverflow, pullOverflowRows, pushAccountOverflow } from '@/lib/my-insurance/account-overflow';
 import {
   activeAccountPartition,
   isOpaqueAccountId,
@@ -34,8 +34,11 @@ export const SESSION_DEVICE_CAP = 40;
 
 function writeAll(rows: ResearchSessionRow[]) {
   if (typeof window === 'undefined') return;
-  let next = rows.slice(0, SESSION_DEVICE_CAP);
   const accountId = activeAccountPartition();
+  if (isOpaqueAccountId(accountId) && rows.length > SESSION_DEVICE_CAP) {
+    pushAccountOverflow(accountId, { sessions: rows.slice(SESSION_DEVICE_CAP) });
+  }
+  let next = rows.slice(0, SESSION_DEVICE_CAP);
   if (isOpaqueAccountId(accountId) && next.length < SESSION_DEVICE_CAP) {
     const extra = pullOverflowRows<ResearchSessionRow>(
       accountId,
@@ -102,6 +105,14 @@ export function guestSessionsForMerge(): ResearchSessionInput[] {
       })),
       accountId,
     );
+    const overflowSessions = loadAccountOverflow(accountId).sessions as ResearchSessionRow[];
+    const seen = new Set(rows.map((row) => row.resumeHref || row.id));
+    for (const row of overflowSessions) {
+      const key = row.resumeHref || row.id;
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      rows.push({ ...row, owner: row.owner ?? accountId });
+    }
   }
   return rows.map(
     ({

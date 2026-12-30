@@ -37,7 +37,11 @@ function fixture(kind, { failure = false, deferred = false, guest = false } = {}
       accountFlightApplies: () => true,
     },
     '@/lib/my-insurance/drug-basket-local': { saveLocalAccountDrugBasket() {} },
-    '@/lib/my-insurance/guest-import-plan': { markImportAttemptCompleted() {}, importAttemptCompleted: () => false },
+    '@/lib/my-insurance/guest-import-plan': {
+      markImportAttemptCompleted() {},
+      importAttemptCompleted: () => false,
+      calculatorIdFingerprint: (accountId, id) => `${accountId}:calc:${id}`,
+    },
     '@/lib/my-insurance/constants': { MY_INSURANCE_PATH: '/my-insurance', DRUG_BASKET_PATH: '/tools/prescription-drug-list' },
     sonner: { toast: Object.fromEntries(['success', 'error', 'message'].map(k => [k, message => notices.push({ kind: k, message })])) },
     '@/lib/utils': { cn: () => '' },

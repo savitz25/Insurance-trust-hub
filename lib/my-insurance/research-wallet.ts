@@ -8,10 +8,14 @@ import { newId, nowIso } from '@/lib/my-insurance/plan-types';
 import {
   activeAccountPartition,
   isOpaqueAccountId,
+  readAccountScopedItem,
   readGuestItem,
   readPartitionedItem,
+  removeAccountScopedItem,
   removeGuestItem,
   removePartitionedItem,
+  WALLET_UNSYNCED_KEY,
+  writeAccountScopedItem,
   writeGuestItem,
   writePartitionedItem,
 } from '@/lib/my-insurance/device-partition';
@@ -19,7 +23,6 @@ import { normalizePlanOwner, ownerForNewPlan, staleAccountWrite } from '@/lib/my
 import { guestRowEligibleForAccountUpload } from '@/lib/my-insurance/local-merge';
 import {
   loadAccountOverflow,
-  pullOverflowNotes,
   pullOverflowRows,
   pushAccountOverflow,
   replaceWalletOverflow,
@@ -98,6 +101,203 @@ export const MAX_DOCTORS = 20;
 export const MAX_DRUGS = 30;
 export const MAX_NOTES = 2000;
 
+export type WalletUnsyncedDelta = {
+  plans: WalletSavedPlan[];
+  planRemovals: string[];
+  doctors: WalletSavedDoctor[];
+  doctorRemovals: string[];
+  drugs: WalletSavedDrug[];
+  drugRemovals: string[];
+  notes?: string;
+  notesTouched: boolean;
+  preferences?: WalletPreferences;
+  preferencesTouched: boolean;
+};
+
+function planIdentity(plan: Pick<WalletSavedPlan, 'planYear' | 'planId'>): string {
+  return `${plan.planYear}:${plan.planId}`;
+}
+
+function emptyWalletUnsynced(): WalletUnsyncedDelta {
+  return {
+    plans: [],
+    planRemovals: [],
+    doctors: [],
+    doctorRemovals: [],
+    drugs: [],
+    drugRemovals: [],
+    notesTouched: false,
+    preferencesTouched: false,
+  };
+}
+
+export function walletUnsyncedIsEmpty(delta: WalletUnsyncedDelta | null | undefined): boolean {
+  if (!delta) return true;
+  return (
+    delta.plans.length === 0 &&
+    delta.planRemovals.length === 0 &&
+    delta.doctors.length === 0 &&
+    delta.doctorRemovals.length === 0 &&
+    delta.drugs.length === 0 &&
+    delta.drugRemovals.length === 0 &&
+    !delta.notesTouched &&
+    !delta.preferencesTouched
+  );
+}
+
+export function loadWalletUnsynced(accountId: string): WalletUnsyncedDelta | null {
+  if (typeof window === 'undefined' || !isOpaqueAccountId(accountId)) return null;
+  try {
+    const raw = readAccountScopedItem(WALLET_UNSYNCED_KEY, accountId);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<WalletUnsyncedDelta>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const delta: WalletUnsyncedDelta = {
+      plans: Array.isArray(parsed.plans) ? parsed.plans : [],
+      planRemovals: Array.isArray(parsed.planRemovals) ? parsed.planRemovals : [],
+      doctors: Array.isArray(parsed.doctors) ? parsed.doctors : [],
+      doctorRemovals: Array.isArray(parsed.doctorRemovals) ? parsed.doctorRemovals : [],
+      drugs: Array.isArray(parsed.drugs) ? parsed.drugs : [],
+      drugRemovals: Array.isArray(parsed.drugRemovals) ? parsed.drugRemovals : [],
+      notes: typeof parsed.notes === 'string' ? parsed.notes : undefined,
+      notesTouched: Boolean(parsed.notesTouched),
+      preferences:
+        parsed.preferences && typeof parsed.preferences === 'object' ? parsed.preferences : undefined,
+      preferencesTouched: Boolean(parsed.preferencesTouched),
+    };
+    return walletUnsyncedIsEmpty(delta) ? null : delta;
+  } catch {
+    return null;
+  }
+}
+
+export function saveWalletUnsynced(accountId: string, delta: WalletUnsyncedDelta): void {
+  if (typeof window === 'undefined' || !isOpaqueAccountId(accountId)) return;
+  if (walletUnsyncedIsEmpty(delta)) {
+    removeAccountScopedItem(WALLET_UNSYNCED_KEY, accountId);
+    return;
+  }
+  writeAccountScopedItem(WALLET_UNSYNCED_KEY, accountId, JSON.stringify(delta));
+}
+
+/** Clear only after a confirmed cloud save. */
+export function clearWalletUnsynced(accountId: string): void {
+  if (!isOpaqueAccountId(accountId)) return;
+  removeAccountScopedItem(WALLET_UNSYNCED_KEY, accountId);
+}
+
+function overlayUnsyncedRows<T>(
+  cloud: T[],
+  added: T[],
+  removals: string[],
+  identity: (row: T) => string,
+  cap: number,
+): T[] {
+  const removed = new Set(removals);
+  const next = cloud.filter((row) => !removed.has(identity(row)));
+  const seen = new Set(next.map(identity));
+  for (const row of added) {
+    const key = identity(row);
+    if (!key || removed.has(key)) continue;
+    const idx = next.findIndex((existing) => identity(existing) === key);
+    if (idx >= 0) {
+      next[idx] = row;
+      continue;
+    }
+    if (next.length >= cap) continue;
+    seen.add(key);
+    next.push(row);
+  }
+  return next.slice(0, cap);
+}
+
+/** Apply this account's unsynced edits on top of the cloud copy. */
+export function applyWalletUnsynced(
+  cloud: ResearchWallet,
+  delta: WalletUnsyncedDelta | null | undefined,
+): ResearchWallet {
+  if (!delta || walletUnsyncedIsEmpty(delta)) return cloud;
+  return {
+    ...cloud,
+    plans: overlayUnsyncedRows(cloud.plans, delta.plans, delta.planRemovals, planIdentity, MAX_PLANS),
+    doctors: overlayUnsyncedRows(
+      cloud.doctors,
+      delta.doctors,
+      delta.doctorRemovals,
+      (row) => row.npi,
+      MAX_DOCTORS,
+    ),
+    drugs: overlayUnsyncedRows(
+      cloud.drugs,
+      delta.drugs,
+      delta.drugRemovals,
+      (row) => row.rxcui,
+      MAX_DRUGS,
+    ),
+    notes: delta.notesTouched ? delta.notes || '' : cloud.notes,
+    notesOwner: delta.notesTouched ? cloud.notesOwner : cloud.notesOwner,
+    preferences: delta.preferencesTouched
+      ? { ...cloud.preferences, ...delta.preferences }
+      : cloud.preferences,
+  };
+}
+
+function recordWalletUnsyncedDiff(
+  accountId: string,
+  prev: ResearchWallet,
+  next: ResearchWallet,
+): void {
+  if (!isOpaqueAccountId(accountId)) return;
+  const current = loadWalletUnsynced(accountId) ?? emptyWalletUnsynced();
+  const nextPlanKeys = new Set(next.plans.map(planIdentity));
+  for (const plan of prev.plans) {
+    const key = planIdentity(plan);
+    if (nextPlanKeys.has(key)) continue;
+    current.planRemovals = Array.from(new Set([...current.planRemovals, key]));
+    current.plans = current.plans.filter((row) => planIdentity(row) !== key);
+  }
+  for (const plan of next.plans) {
+    const key = planIdentity(plan);
+    const old = prev.plans.find((row) => planIdentity(row) === key);
+    if (old && JSON.stringify(old) === JSON.stringify(plan)) continue;
+    current.plans = [plan, ...current.plans.filter((row) => planIdentity(row) !== key)];
+    current.planRemovals = current.planRemovals.filter((item) => item !== key);
+  }
+  const nextDoc = new Set(next.doctors.map((row) => row.npi));
+  for (const doc of prev.doctors) {
+    if (nextDoc.has(doc.npi)) continue;
+    current.doctorRemovals = Array.from(new Set([...current.doctorRemovals, doc.npi]));
+    current.doctors = current.doctors.filter((row) => row.npi !== doc.npi);
+  }
+  for (const doc of next.doctors) {
+    const old = prev.doctors.find((row) => row.npi === doc.npi);
+    if (old && JSON.stringify(old) === JSON.stringify(doc)) continue;
+    current.doctors = [doc, ...current.doctors.filter((row) => row.npi !== doc.npi)];
+    current.doctorRemovals = current.doctorRemovals.filter((item) => item !== doc.npi);
+  }
+  const nextDrug = new Set(next.drugs.map((row) => row.rxcui));
+  for (const drug of prev.drugs) {
+    if (nextDrug.has(drug.rxcui)) continue;
+    current.drugRemovals = Array.from(new Set([...current.drugRemovals, drug.rxcui]));
+    current.drugs = current.drugs.filter((row) => row.rxcui !== drug.rxcui);
+  }
+  for (const drug of next.drugs) {
+    const old = prev.drugs.find((row) => row.rxcui === drug.rxcui);
+    if (old && JSON.stringify(old) === JSON.stringify(drug)) continue;
+    current.drugs = [drug, ...current.drugs.filter((row) => row.rxcui !== drug.rxcui)];
+    current.drugRemovals = current.drugRemovals.filter((item) => item !== drug.rxcui);
+  }
+  if (prev.notes !== next.notes) {
+    current.notesTouched = true;
+    current.notes = next.notes;
+  }
+  if (JSON.stringify(prev.preferences || {}) !== JSON.stringify(next.preferences || {})) {
+    current.preferencesTouched = true;
+    current.preferences = next.preferences;
+  }
+  saveWalletUnsynced(accountId, current);
+}
+
 /** Keep both notes when guest and account differ. Guest is appended. */
 export function appendGuestWalletNotes(accountNotes: string, guestNotes: string): string {
   return appendGuestWalletNotesWithOverflow(accountNotes, guestNotes).notes;
@@ -173,7 +373,7 @@ export function loadResearchWallet(): ResearchWallet {
 
 export function saveResearchWallet(
   wallet: ResearchWallet,
-  opts?: { preserveUpdatedAt?: boolean },
+  opts?: { preserveUpdatedAt?: boolean; skipUnsynced?: boolean },
 ): { ok: true } | { ok: false; error: string } {
   if (!isBrowser()) return { ok: false, error: 'Not in browser' };
   try {
@@ -194,12 +394,16 @@ export function saveResearchWallet(
     if (labelledItemsStale) {
       return { ok: false, error: 'Account research is not writable on this tab.' };
     }
+    const prev = loadResearchWallet();
     let next = normalizeWallet({
       ...wallet,
       updatedAt: opts?.preserveUpdatedAt && wallet.updatedAt ? wallet.updatedAt : nowIso(),
       owner,
     });
     const accountId = isOpaqueAccountId(owner) ? owner : activeAccountPartition();
+    if (isOpaqueAccountId(accountId) && !opts?.skipUnsynced) {
+      recordWalletUnsyncedDiff(accountId, prev, next);
+    }
     if (isOpaqueAccountId(accountId)) next = refillWalletFromOverflow(accountId, next);
     writePartitionedItem(RESEARCH_WALLET_KEY, JSON.stringify(next));
     dispatchChange();
@@ -211,6 +415,11 @@ export function saveResearchWallet(
 
 export function clearResearchWalletLocal(): void {
   if (!isBrowser()) return;
+  const accountId = activeAccountPartition();
+  if (isOpaqueAccountId(accountId)) {
+    replaceWalletOverflow(accountId, { plans: [], doctors: [], drugs: [], notes: '' });
+    clearWalletUnsynced(accountId);
+  }
   removePartitionedItem(RESEARCH_WALLET_KEY);
   dispatchChange();
 }
@@ -314,8 +523,18 @@ export function collectGuestWalletForAccount(accountId: string): ResearchWallet 
     plans: [...key.plans, ...overflowPlans],
     doctors: [...key.doctors, ...overflowDoctors],
     drugs: [...key.drugs, ...overflowDrugs],
-    notes: appendGuestWalletNotes(key.notes || '', overflow.walletNotes),
+    notes: joinWalletNotesUncut(key.notes || '', overflow.walletNotes),
   };
+}
+
+/** Keep the full guest/overflow notes for the merge to cap. Do not slice here. */
+export function joinWalletNotesUncut(accountNotes: string, extraNotes: string): string {
+  const account = accountNotes || '';
+  const extra = extraNotes || '';
+  if (!extra) return account;
+  if (!account) return extra;
+  if (account === extra || account.includes(extra)) return account;
+  return `${account}\n${extra}`;
 }
 
 export type WalletMergeLeftover = {
@@ -339,11 +558,14 @@ export function mergeSignedInWalletFromGuest(
     cloudPayload && typeof cloudPayload === 'object'
       ? normalizeWallet(cloudPayload)
       : null;
-  const local = loadResearchWallet();
+  const unsynced = applyWalletUnsynced(
+    cloud ?? emptyWallet(),
+    loadWalletUnsynced(accountId),
+  );
   const guest = collectGuestWalletForAccount(accountId);
   const fitted = fitGuestWalletIntoAccount(
-    cloud ?? local,
-    guest ?? emptyGuestWallet((cloud ?? local).updatedAt),
+    unsynced,
+    guest ?? emptyGuestWallet(unsynced.updatedAt),
     accountId,
   );
   const hasRows = Boolean(
@@ -360,8 +582,17 @@ export function finalizeWalletGuestClaim(
   accountId: string,
   leftover: WalletMergeLeftover,
 ): void {
-  replaceWalletOverflow(accountId, leftover);
-  claimImportedGuestWallet(accountId);
+  const fitted = loadResearchWallet();
+  const fittedPlan = new Set(fitted.plans.map(planIdentity));
+  const fittedDoc = new Set(fitted.doctors.map((row) => row.npi));
+  const fittedDrug = new Set(fitted.drugs.map((row) => row.rxcui));
+  replaceWalletOverflow(accountId, {
+    plans: leftover.plans.filter((row) => !fittedPlan.has(planIdentity(row))),
+    doctors: leftover.doctors.filter((row) => !fittedDoc.has(row.npi)),
+    drugs: leftover.drugs.filter((row) => !fittedDrug.has(row.rxcui)),
+    notes: leftover.notes,
+  });
+  stripClaimedGuestWallet(accountId);
 }
 
 /** Guest-labelled wallet items and notes on the shared device key. Unlabelled stay put. */
@@ -398,6 +629,26 @@ export function guestWalletForAccountUpload(accountId: string): ResearchWallet |
   } catch {
     return null;
   }
+}
+
+function overflowWalletListCuts(
+  accountId: string | null | undefined,
+  patch: {
+    walletPlans?: WalletSavedPlan[];
+    walletDoctors?: WalletSavedDoctor[];
+    walletDrugs?: WalletSavedDrug[];
+  },
+): void {
+  if (!isOpaqueAccountId(accountId)) return;
+  const plans = (patch.walletPlans ?? []).filter(Boolean);
+  const doctors = (patch.walletDoctors ?? []).filter(Boolean);
+  const drugs = (patch.walletDrugs ?? []).filter(Boolean);
+  if (!plans.length && !doctors.length && !drugs.length) return;
+  pushAccountOverflow(accountId, {
+    walletPlans: plans,
+    walletDoctors: doctors,
+    walletDrugs: drugs,
+  });
 }
 
 export function takeFitting<T>(
@@ -459,17 +710,11 @@ function refillWalletFromOverflow(accountId: string, wallet: ResearchWallet): Re
     (d) => d.rxcui,
     MAX_DRUGS,
   );
-  const room = MAX_NOTES - (wallet.notes || '').length;
-  const extraNotes = room > 0 ? pullOverflowNotes(accountId, room) : '';
-  const notes = extraNotes
-    ? appendGuestWalletNotesWithOverflow(wallet.notes, extraNotes).notes
-    : wallet.notes;
   return {
     ...wallet,
     plans: plans.next,
     doctors: doctors.next,
     drugs: drugs.next,
-    notes,
   };
 }
 
@@ -569,20 +814,66 @@ export function claimImportedGuestWallet(accountId: string): void {
         ...fitted.wallet,
         updatedAt: local.updatedAt || wallet.updatedAt,
       },
-      { preserveUpdatedAt: true },
+      { preserveUpdatedAt: true, skipUnsynced: true },
     );
     if (!saved.ok) return;
 
-    // Park every claimed guest row in A overflow so a later cloud merge
-    // can fold them in. Local may already hold a copy; overflow is the
-    // source the panel uses instead of appending stale local notes.
-    pushAccountOverflow(accountId, {
-      walletPlans: plans.claimed,
-      walletDoctors: doctors.claimed,
-      walletDrugs: drugs.claimed,
-      walletNotes: notesEligible ? wallet.notes : fitted.leftover.notes || undefined,
-    });
+    const confirmed = loadResearchWallet();
+    const confirmedPlans = new Set(confirmed.plans.map(planIdentity));
+    const confirmedDocs = new Set(confirmed.doctors.map((row) => row.npi));
+    const confirmedDrugs = new Set(confirmed.drugs.map((row) => row.rxcui));
+    const leftoverPlans = [
+      ...fitted.leftover.plans,
+      ...plans.claimed.filter((row) => !confirmedPlans.has(planIdentity(row))),
+    ];
+    const leftoverDoctors = [
+      ...fitted.leftover.doctors,
+      ...doctors.claimed.filter((row) => !confirmedDocs.has(row.npi)),
+    ];
+    const leftoverDrugs = [
+      ...fitted.leftover.drugs,
+      ...drugs.claimed.filter((row) => !confirmedDrugs.has(row.rxcui)),
+    ];
+    if (
+      leftoverPlans.length > 0 ||
+      leftoverDoctors.length > 0 ||
+      leftoverDrugs.length > 0 ||
+      fitted.leftover.notes
+    ) {
+      pushAccountOverflow(accountId, {
+        walletPlans: leftoverPlans,
+        walletDoctors: leftoverDoctors,
+        walletDrugs: leftoverDrugs,
+        walletNotes: fitted.leftover.notes || undefined,
+      });
+    }
+  } catch {
+    /* guest wallet stays on the device */
+  }
+}
 
+/** Remove claimed guest-key rows after a confirmed account copy exists. */
+export function stripClaimedGuestWallet(accountId: string): void {
+  if (!isBrowser() || !isOpaqueAccountId(accountId)) return;
+  try {
+    const raw = readGuestItem(RESEARCH_WALLET_KEY);
+    if (!raw) return;
+    const wallet = normalizeWallet(JSON.parse(raw));
+    const plans = takeOwned(wallet.plans, accountId);
+    const doctors = takeOwned(wallet.doctors, accountId);
+    const drugs = takeOwned(wallet.drugs, accountId);
+    const notesEligible = guestRowEligibleForAccountUpload(
+      { owner: wallet.notesOwner },
+      accountId,
+    );
+    if (
+      !plans.claimed.length &&
+      !doctors.claimed.length &&
+      !drugs.claimed.length &&
+      !notesEligible
+    ) {
+      return;
+    }
     const remain: ResearchWallet = {
       ...wallet,
       updatedAt: wallet.updatedAt,
@@ -630,7 +921,9 @@ export function upsertWalletPlan(
   const rest = w.plans.filter(
     (p) => !(p.planId === row.planId && p.planYear === row.planYear)
   );
-  const next = { ...w, plans: [row, ...rest].slice(0, MAX_PLANS) };
+  const all = [row, ...rest];
+  overflowWalletListCuts(w.owner ?? activeAccountPartition(), { walletPlans: all.slice(MAX_PLANS) });
+  const next = { ...w, plans: all.slice(0, MAX_PLANS) };
   saveResearchWallet(next);
   return next;
 }
@@ -659,7 +952,9 @@ export function upsertWalletDoctor(
   };
   if (row.npi.length !== 10) return w;
   const rest = w.doctors.filter((d) => d.npi !== row.npi);
-  const next = { ...w, doctors: [row, ...rest].slice(0, MAX_DOCTORS) };
+  const all = [row, ...rest];
+  overflowWalletListCuts(w.owner ?? activeAccountPartition(), { walletDoctors: all.slice(MAX_DOCTORS) });
+  const next = { ...w, doctors: all.slice(0, MAX_DOCTORS) };
   saveResearchWallet(next);
   return next;
 }
@@ -687,7 +982,9 @@ export function upsertWalletDrug(
   };
   if (!row.rxcui) return w;
   const rest = w.drugs.filter((d) => d.rxcui !== row.rxcui);
-  const next = { ...w, drugs: [row, ...rest].slice(0, MAX_DRUGS) };
+  const all = [row, ...rest];
+  overflowWalletListCuts(w.owner ?? activeAccountPartition(), { walletDrugs: all.slice(MAX_DRUGS) });
+  const next = { ...w, drugs: all.slice(0, MAX_DRUGS) };
   saveResearchWallet(next);
   return next;
 }

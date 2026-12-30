@@ -6,13 +6,14 @@
  */
 import type { GuestSavedProvider } from '@/lib/my-insurance/types';
 import { getBaseGuestSavedProviders, getGuestSavedProviders } from '@/lib/my-insurance/guest-storage';
+import { loadAccountOverflow } from '@/lib/my-insurance/account-overflow';
 import {
   ensureActivePlan,
   getActivePlan,
   loadMyInsuranceStore,
   upsertSavedProvider,
 } from '@/lib/my-insurance/storage';
-import { activeAccountPartition } from '@/lib/my-insurance/device-partition';
+import { activeAccountPartition, isOpaqueAccountId } from '@/lib/my-insurance/device-partition';
 import { filterGuestRowsForAccountUpload } from '@/lib/my-insurance/local-merge';
 
 function planSlugKey(planId: string | null | undefined, slug: string): string {
@@ -72,6 +73,20 @@ export function collectLocalProvidersForMerge(): GuestSavedProvider[] {
       if (!g?.providerSlug) continue;
       if (!bySlug.has(g.providerSlug)) {
         bySlug.set(g.providerSlug, { ...g });
+      }
+    }
+    const overflow = isOpaqueAccountId(accountId)
+      ? (loadAccountOverflow(accountId).providers as Array<GuestSavedProvider & { id?: string; planId?: string | null }>)
+      : [];
+    for (const row of overflow) {
+      if (!row?.providerSlug) continue;
+      if (!bySlug.has(row.providerSlug)) {
+        bySlug.set(row.providerSlug, {
+          providerSlug: row.providerSlug,
+          providerName: row.providerName || row.providerSlug,
+          savedAt: row.savedAt,
+          owner: row.owner ?? accountId,
+        });
       }
     }
     return filterGuestRowsForAccountUpload(Array.from(bySlug.values()), accountId);

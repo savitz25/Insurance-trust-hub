@@ -80,9 +80,9 @@ export function SaveCalculatorButton({
     const err = getLastSaveError();
     if (!snap || err) {
       toast.error(err || 'Could not save on this device');
-      return false;
+      return null;
     }
-    return true;
+    return snap;
   }
 
   async function handleSave() {
@@ -97,7 +97,8 @@ export function SaveCalculatorButton({
 
     setSaving(true);
     try {
-      if (!saveLocalDevice()) return;
+      const localSnap = saveLocalDevice();
+      if (!localSnap) return;
 
       if (!mi?.user) {
         stashPendingSaveAction({
@@ -147,10 +148,12 @@ export function SaveCalculatorButton({
           return;
         }
         if (typeof localStorage !== 'undefined') {
-          const { markImportAttemptCompleted } = await import('@/lib/my-insurance/guest-import-plan');
+          const { markImportAttemptCompleted, calculatorIdFingerprint } = await import(
+            '@/lib/my-insurance/guest-import-plan'
+          );
           markImportAttemptCompleted(
             localStorage,
-            `${bound.accountId}:calc:${calculatorId}::${title}`,
+            calculatorIdFingerprint(bound.accountId, localSnap.id),
           );
         }
         setSavedKey(snapshotKey);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   Pill,
   Plus,
@@ -21,6 +21,7 @@ import {
   EMPTY_DRAFT,
   MEDICATION_FORMS,
   combinePrescriptionLists,
+  mergeDirtyPrescriptionsWithCloud,
   createPrescriptionId,
   formatBasketForEmail,
   guestPrescriptionsForAccountUpload,
@@ -32,10 +33,8 @@ import {
   type PrescriptionItem,
 } from '@/lib/tools/prescription-basket';
 import { SaveDrugBasketButton } from '@/components/my-insurance/save-drug-basket-button';
-import {
-  deleteDrugBasketAction,
-  getDrugBasketAction,
-} from '@/actions/my-insurance';
+import { deleteDrugBasketAction } from '@/actions/my-insurance';
+import { clearDrugBasketPrefetch, takeDrugBasketPrefetch } from '@/lib/my-insurance/drug-basket-prefetch';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import {
   clearLocalAccountDrugBasket,
@@ -104,19 +103,20 @@ export function PrescriptionDrugBasket() {
     dirtyRef.current = false;
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let cancelled = false;
-    const started = captureAccountFlight();
 
     async function hydrate() {
+      const started = captureAccountFlight();
       const draftLocal = loadBasketFromStorage();
       const guestItems = started.accountId
         ? guestPrescriptionsForAccountUpload(started.accountId)
         : [];
 
       if (accountKey !== 'guest') {
-        const res = await getDrugBasketAction();
+        const res = await takeDrugBasketPrefetch(accountKey);
         if (cancelled) return;
+        const startedAfter = captureAccountFlight();
         if (!res.ok) {
           setItems((prev) => (dirtyRef.current && prev.length > 0 ? prev : draftLocal));
           setHydrated(true);
@@ -125,7 +125,7 @@ export function PrescriptionDrugBasket() {
           return;
         }
         const listedId = res.accountId;
-        if (!cloudReadMatchesTab(started, listedId)) {
+        if (!cloudReadMatchesTab(startedAfter, listedId)) {
           setItems((prev) => (dirtyRef.current && prev.length > 0 ? prev : draftLocal));
           setHydrated(true);
           setCloudReady(false);
@@ -156,17 +156,21 @@ export function PrescriptionDrugBasket() {
         }
         const combined = combinePrescriptionLists(
           accountItems,
-          combinePrescriptionLists(draftLocal, guestItems, started.accountId),
-          started.accountId,
+          combinePrescriptionLists(draftLocal, guestItems, startedAfter.accountId),
+          startedAfter.accountId,
         );
-        if (!cancelled && accountFlightApplies(started)) {
+        if (!cancelled && accountFlightApplies(startedAfter)) {
           loadedForUser.current = accountKey;
-          if (dirtyRef.current) {
-            setItems((prev) => (prev.length > 0 ? prev : combined));
-          } else {
-            setItems(combined);
-            saveBasketToStorage(combined);
-          }
+          setItems((prev) => {
+            const merged = mergeDirtyPrescriptionsWithCloud(
+              combined,
+              prev,
+              dirtyRef.current,
+              startedAfter.accountId,
+            );
+            saveBasketToStorage(merged);
+            return merged;
+          });
           setLoadedFromAccount(accountItems.length > 0);
           setHydrated(true);
           setCloudReady(true);
@@ -569,8 +573,10 @@ export function PrescriptionDrugBasket() {
                   className="rounded-lg border border-rose-200 bg-white px-2 py-1 font-medium text-rose-800 hover:bg-rose-50"
                   onClick={() => {
                     loadedForUser.current = null;
+                    clearDrugBasketPrefetch(accountKey);
                     setLoadError(null);
                     setHydrated(false);
+                    setCloudReady(false);
                     setRetryNonce((n) => n + 1);
                   }}
                 >

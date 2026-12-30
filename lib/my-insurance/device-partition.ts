@@ -24,9 +24,11 @@ export const CLASS_G_STORAGE_KEYS = [
 
 /** Control records scoped to an account. Not guest research. Never live on the shared guest key. */
 export const ACCOUNT_OVERFLOW_KEY = 'ith-account-overflow-v1';
+export const WALLET_UNSYNCED_KEY = 'ith-wallet-unsynced-v1';
 export const ACCOUNT_CONTROL_STORAGE_KEYS = [
   'ith-guest-import-attempts-v1',
   ACCOUNT_OVERFLOW_KEY,
+  WALLET_UNSYNCED_KEY,
 ] as const;
 
 export const ACCOUNT_SCOPED_STORAGE_KEYS = [

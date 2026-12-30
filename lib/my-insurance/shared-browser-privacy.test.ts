@@ -19,7 +19,7 @@ import {
   writePartitionedItem,
   type DeviceStorage,
 } from './device-partition';
-import { loadAccountOverflow } from './account-overflow';
+import { loadAccountOverflow, pushAccountOverflow } from './account-overflow';
 import {
   markImportAttemptCompleted,
   importAttemptCompleted,
@@ -30,26 +30,39 @@ import {
   importCloudProvidersIntoLocal,
 } from './auth-continuity';
 import { getBaseGuestSavedProviders, getGuestSavedProviders, saveGuestProvider } from './guest-storage';
+import { providerBlockedByUnsave } from './guest-import-plan';
 import {
   appendGuestWalletNotes,
   appendGuestWalletNotesWithOverflow,
   claimImportedGuestWallet,
+  clearResearchWalletLocal,
+  clearWalletUnsynced,
+  collectGuestWalletForAccount,
+  finalizeWalletGuestClaim,
   fitGuestWalletIntoAccount,
   guestWalletForAccountUpload,
+  joinWalletNotesUncut,
   loadResearchWallet,
+  loadWalletUnsynced,
   MAX_DOCTORS,
   MAX_NOTES,
+  mergeSignedInWalletFromGuest,
   saveResearchWallet,
+  stripClaimedGuestWallet,
   updateWalletNotes,
   updateWalletPreferences,
   upsertWalletDoctor,
+  upsertWalletPlan,
 } from './research-wallet';
 import {
   addToolSnapshot,
   calculatorImportFingerprint,
+  claimImportedGuestStore,
   guestCalculatorSnapshotsForMerge,
   loadState,
+  MAX_SAVED_PROVIDERS,
   removeSavedProvider,
+  removeToolSnapshot,
   saveState,
   upsertSavedProvider,
 } from './storage';
@@ -669,6 +682,7 @@ test('guest data imported into A is claimed so B cannot import it', () => {
   updateWalletNotes('G notes');
   handleInsuranceAuthIdentity(ACCOUNT_A);
   claimImportedGuestData(ACCOUNT_A);
+  finalizeWalletGuestClaim(ACCOUNT_A, { plans: [], doctors: [], drugs: [], notes: '' });
   assert.equal(
     (localStorage.getItem('ith-my-insurance-saved-providers-v1') || '').includes('x-agency'),
     false,
@@ -876,6 +890,7 @@ test('overflow rows leave the shared guest key, clear with the account, and refi
   upsertWalletDoctor({ npi: '9999999999', name: 'GuestDoc' });
   handleInsuranceAuthIdentity(ACCOUNT_A);
   claimImportedGuestWallet(ACCOUNT_A);
+  stripClaimedGuestWallet(ACCOUNT_A);
   const guestWallet = localStorage.getItem('ith:research-wallet:v1') || '';
   assert.equal(guestWallet.includes('GuestDoc'), false);
   assert.equal(
@@ -922,6 +937,7 @@ test('cut guest wallet notes go to overflow and stay off the guest key', () => {
   assert.equal(fitted.wallet.notes.length, MAX_NOTES);
   assert.equal(fitted.leftover.notes.includes('important text'), true);
   claimImportedGuestWallet(ACCOUNT_A);
+  stripClaimedGuestWallet(ACCOUNT_A);
   assert.equal((localStorage.getItem('ith:research-wallet:v1') || '').includes('GUESTNOTE'), false);
   assert.equal(loadAccountOverflow(ACCOUNT_A).walletNotes.includes('important text'), true);
   const joined = appendGuestWalletNotesWithOverflow(long, 'GUESTNOTE important text');
@@ -978,4 +994,437 @@ test('mergeGuestResearchSessionsAction uploads more than the first 20 sessions',
   );
   assert.equal(/guests\.slice\(0,\s*20\)/.test(src), false);
   assert.equal(/SESSION_MERGE_CAP = 40/.test(src), true);
+});
+
+test('unsynced wallet edits apply on top of cloud and stay until a confirmed save', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  upsertWalletPlan({
+    planId: 'local-plan',
+    planYear: 2026,
+    name: 'Local plan',
+    issuerName: 'Issuer',
+    xrayPath: '/x',
+    source: 'plan_explorer',
+  });
+  updateWalletNotes('device notes');
+  assert.equal(Boolean(loadWalletUnsynced(ACCOUNT_A)), true);
+  const cloud = {
+    version: 1 as const,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    plans: [
+      {
+        id: 'c1',
+        planId: 'cloud-plan',
+        planYear: 2026,
+        name: 'Cloud plan',
+        issuerName: 'Issuer',
+        xrayPath: '/c',
+        savedAt: 't',
+        source: 'plan_explorer',
+        owner: ACCOUNT_A,
+      },
+    ],
+    doctors: [],
+    drugs: [],
+    preferences: {},
+    notes: 'cloud notes',
+    notesOwner: ACCOUNT_A,
+    owner: ACCOUNT_A,
+  };
+  const merged = mergeSignedInWalletFromGuest(ACCOUNT_A, cloud);
+  assert.equal(merged.wallet.plans.some((row) => row.planId === 'cloud-plan'), true);
+  assert.equal(merged.wallet.plans.some((row) => row.planId === 'local-plan'), true);
+  assert.equal(merged.wallet.notes, 'device notes');
+  assert.equal(Boolean(loadWalletUnsynced(ACCOUNT_A)), true);
+  clearWalletUnsynced(ACCOUNT_A);
+  assert.equal(loadWalletUnsynced(ACCOUNT_A), null);
+});
+
+test('failed guest wallet import keeps guest items and notes', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  upsertWalletDoctor({ npi: '1234567890', name: 'GuestDoc' });
+  updateWalletNotes('guest keep me');
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  mergeSignedInWalletFromGuest(ACCOUNT_A, {
+    version: 1,
+    updatedAt: 't',
+    plans: [],
+    doctors: [],
+    drugs: [],
+    preferences: {},
+    notes: 'cloud',
+    owner: ACCOUNT_A,
+  });
+  const guest = JSON.parse(localStorage.getItem('ith:research-wallet:v1') || '{}') as {
+    notes?: string;
+    doctors?: Array<{ name?: string }>;
+  };
+  assert.equal(guest.notes?.includes('guest keep me'), true);
+  assert.equal(guest.doctors?.some((row) => row.name === 'GuestDoc'), true);
+});
+
+test('second device does not restore deleted wallet items or old notes', () => {
+  installBrowser();
+  const cloud = {
+    version: 1 as const,
+    updatedAt: '2026-12-02T00:00:00.000Z',
+    plans: [],
+    doctors: [],
+    drugs: [],
+    preferences: {},
+    notes: 'second version',
+    notesOwner: ACCOUNT_A,
+    owner: ACCOUNT_A,
+  };
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  saveResearchWallet(
+    {
+      version: 1,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      plans: [
+        {
+          id: 'old',
+          planId: 'deleted-on-other-device',
+          planYear: 2026,
+          name: 'Gone',
+          issuerName: 'Issuer',
+          xrayPath: '/g',
+          savedAt: 't',
+          source: 'plan_explorer',
+          owner: ACCOUNT_A,
+        },
+      ],
+      doctors: [],
+      drugs: [],
+      preferences: {},
+      notes: 'v1',
+      notesOwner: ACCOUNT_A,
+      owner: ACCOUNT_A,
+    },
+    { skipUnsynced: true },
+  );
+  const merged = mergeSignedInWalletFromGuest(ACCOUNT_A, cloud);
+  assert.equal(merged.wallet.notes, 'second version');
+  assert.equal(merged.wallet.plans.some((row) => row.planId === 'deleted-on-other-device'), false);
+});
+
+test('save-plan reads the cloud wallet and adds instead of replacing', async () => {
+  const fs = await import('node:fs/promises');
+  const path = await import('node:path');
+  const src = await fs.readFile(
+    path.join(process.cwd(), 'components', 'my-insurance', 'save-research-wallet-button.tsx'),
+    'utf8',
+  );
+  assert.equal(/getResearchWalletCloudAction/.test(src), true);
+  assert.equal(/mergeSignedInWalletFromGuest/.test(src), true);
+  assert.equal(/setSaved\(true\)/.test(src), true);
+  const panel = await fs.readFile(
+    path.join(process.cwd(), 'components', 'my-insurance', 'research-wallet-panel.tsx'),
+    'utf8',
+  );
+  assert.equal(/mergeSignedInWalletFromGuest\(bound\.accountId, read\.payload\)/.test(panel), true);
+});
+
+test('dirty prescription edits apply on top of the cloud list', async () => {
+  const { mergeDirtyPrescriptionsWithCloud } = await import('@/lib/tools/prescription-basket');
+  const cloud = [
+    {
+      id: 'c',
+      name: 'CloudMed',
+      strength: '1',
+      form: 'Tablet' as const,
+      dosage: '1',
+      createdAt: 't',
+      updatedAt: 't',
+      owner: ACCOUNT_A,
+    },
+  ];
+  const user = [
+    {
+      id: 'u',
+      name: 'UserMed',
+      strength: '2',
+      form: 'Tablet' as const,
+      dosage: '1',
+      createdAt: 't',
+      updatedAt: 't',
+      owner: ACCOUNT_A,
+    },
+  ];
+  const merged = mergeDirtyPrescriptionsWithCloud(cloud, user, true, ACCOUNT_A);
+  assert.equal(merged.some((row) => row.name === 'CloudMed'), true);
+  assert.equal(merged.some((row) => row.name === 'UserMed'), true);
+  const clean = mergeDirtyPrescriptionsWithCloud(cloud, user, false, ACCOUNT_A);
+  assert.equal(clean.some((row) => row.name === 'UserMed'), false);
+});
+
+test('fresh device with 80 overflow agencies keeps the overflow row when a new agency is saved', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  pushAccountOverflow(ACCOUNT_A, {
+    providers: Array.from({ length: 80 }, (_, i) => ({
+      id: `ov-${i}`,
+      providerSlug: `ov-${i}`,
+      providerName: `Overflow ${i}`,
+      profilePath: `/providers/ov-${i}`,
+      status: 'researching',
+      savedAt: 't',
+      updatedAt: 't',
+      owner: ACCOUNT_A,
+    })),
+  });
+  upsertSavedProvider({
+    providerSlug: 'fresh-81',
+    providerName: 'Fresh 81',
+    status: 'researching',
+  });
+  const local = loadState().savedProviders;
+  const overflow = loadAccountOverflow(ACCOUNT_A).providers as Array<{ providerSlug?: string }>;
+  const slugs = new Set([
+    ...local.map((row) => row.providerSlug),
+    ...overflow.map((row) => row.providerSlug || ''),
+  ]);
+  assert.equal(slugs.has('fresh-81'), true);
+  assert.equal(slugs.size >= 81, true);
+  assert.equal(local.length <= MAX_SAVED_PROVIDERS, true);
+  assert.equal(
+    overflow.every((row) => Boolean((row as { id?: string }).id)),
+    true,
+  );
+  const attached = local.find((row) => row.providerSlug?.startsWith('ov-'));
+  assert.ok(attached?.id);
+  assert.ok(attached?.planId);
+});
+
+test('guest plan details move into the account and unlabelled legacy plans stay', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  localStorage.setItem(
+    MY_INSURANCE_STORE_KEY,
+    JSON.stringify({
+      version: 2,
+      activePlanId: 'g1',
+      plans: [
+        {
+          id: 'g1',
+          label: 'Miami health',
+          protectFocus: ['health'],
+          location: { zip: '33101' },
+          notes: 'guest plan note',
+          status: 'active',
+          createdAt: 't',
+          updatedAt: 't',
+          savedProviderIds: ['p1'],
+        },
+      ],
+      savedProviders: [
+        {
+          id: 'p1',
+          providerSlug: 'g-ag',
+          providerName: 'G',
+          status: 'researching',
+          createdAt: 't',
+          updatedAt: 't',
+          owner: 'guest',
+        },
+      ],
+      owner: 'guest',
+    }),
+  );
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestStore(ACCOUNT_A);
+  const account = loadState();
+  assert.equal(account.plans.some((plan) => plan.label === 'Miami health'), true);
+  assert.equal(account.plans.some((plan) => plan.notes === 'guest plan note'), true);
+  assert.equal(account.plans.some((plan) => plan.location?.zip === '33101'), true);
+
+  handleInsuranceAuthIdentity(null);
+  localStorage.setItem(
+    MY_INSURANCE_STORE_KEY,
+    JSON.stringify({
+      version: 2,
+      activePlanId: 'legacy',
+      plans: [
+        {
+          id: 'legacy',
+          label: 'Old unlabeled',
+          protectFocus: ['home'],
+          location: { city: 'Tampa' },
+          notes: 'leave me',
+          status: 'active',
+          createdAt: 't',
+          updatedAt: 't',
+          savedProviderIds: [],
+        },
+      ],
+      savedProviders: [],
+    }),
+  );
+  handleInsuranceAuthIdentity(ACCOUNT_B);
+  claimImportedGuestStore(ACCOUNT_B);
+  const remain = JSON.parse(localStorage.getItem(MY_INSURANCE_STORE_KEY) || '{}') as {
+    plans?: Array<{ label?: string }>;
+  };
+  assert.equal(remain.plans?.some((plan) => plan.label === 'Old unlabeled'), true);
+  assert.equal(loadState().plans.some((plan) => plan.label === 'Old unlabeled'), false);
+});
+
+test('overflow sessions and providers stay in the merge list while parked', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  pushAccountOverflow(ACCOUNT_A, {
+    sessions: [
+      {
+        id: 'parked-sess',
+        title: 'Parked session',
+        source: 'profile',
+        resumeHref: '/parked-session',
+        createdAt: 't',
+        owner: ACCOUNT_A,
+      },
+    ],
+    providers: [
+      {
+        id: 'parked-ag',
+        providerSlug: 'parked-ag',
+        providerName: 'Parked Ag',
+        savedAt: 't',
+        owner: ACCOUNT_A,
+      },
+    ],
+  });
+  assert.equal(
+    guestSessionsForMerge().some((row) => row.resumeHref === '/parked-session'),
+    true,
+  );
+  assert.equal(
+    collectLocalProvidersForMerge().some((row) => row.providerSlug === 'parked-ag'),
+    true,
+  );
+});
+
+test('shortlist overflow returns when space frees up', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  pushAccountOverflow(ACCOUNT_A, {
+    shortlist: [{ providerSlug: 'parked-short', providerName: 'Parked', savedAt: 't', owner: ACCOUNT_A }],
+  });
+  saveGuestProvider('keep-a', 'Keep A');
+  assert.equal(
+    getGuestSavedProviders().some((row) => row.providerSlug === 'parked-short'),
+    true,
+  );
+});
+
+test('collecting guest wallet does not cut overflow notes', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  const long = 'N'.repeat(2500);
+  pushAccountOverflow(ACCOUNT_A, { walletNotes: long });
+  const collected = collectGuestWalletForAccount(ACCOUNT_A);
+  assert.equal((collected?.notes || '').length, 2500);
+  assert.equal(joinWalletNotesUncut('A', long).length > MAX_NOTES, true);
+});
+
+test('editing wallet notes does not drip overflow notes back one character at a time', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  const long = 'A'.repeat(1990);
+  saveResearchWallet(
+    {
+      version: 1,
+      updatedAt: 't',
+      plans: [],
+      doctors: [],
+      drugs: [],
+      preferences: {},
+      notes: long,
+      notesOwner: ACCOUNT_A,
+      owner: ACCOUNT_A,
+    },
+    { skipUnsynced: true },
+  );
+  pushAccountOverflow(ACCOUNT_A, { walletNotes: 'OVERFLOW-NOTES' });
+  updateWalletNotes(`${long}x`);
+  assert.equal(loadResearchWallet().notes.includes('OVERFLOW-NOTES'), false);
+  assert.equal(loadAccountOverflow(ACCOUNT_A).walletNotes.includes('OVERFLOW-NOTES'), true);
+});
+
+test('clearing the wallet also clears wallet overflow', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  pushAccountOverflow(ACCOUNT_A, {
+    walletPlans: [
+      {
+        id: 'p',
+        planId: 'x',
+        planYear: 2026,
+        name: 'P',
+        issuerName: 'I',
+        xrayPath: '/x',
+        savedAt: 't',
+        source: 'plan_explorer',
+      },
+    ],
+    walletNotes: 'parked',
+  });
+  clearResearchWalletLocal();
+  assert.equal(loadAccountOverflow(ACCOUNT_A).walletPlans.length, 0);
+  assert.equal(loadAccountOverflow(ACCOUNT_A).walletNotes, '');
+});
+
+test('finalize does not park copies of rows already in the wallet', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  upsertWalletDoctor({ npi: '1234567890', name: 'Kept' });
+  finalizeWalletGuestClaim(ACCOUNT_A, {
+    plans: [],
+    doctors: [{ id: 'd', npi: '1234567890', name: 'Kept', savedAt: 't', owner: ACCOUNT_A }],
+    drugs: [],
+    notes: '',
+  });
+  assert.equal(
+    loadAccountOverflow(ACCOUNT_A).walletDoctors.some(
+      (row) => (row as { npi?: string }).npi === '1234567890',
+    ),
+    false,
+  );
+});
+
+test('unsave then a new guest save can import while deleted calculator ids stay deleted', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  upsertSavedProvider({
+    providerSlug: 'x-agency',
+    providerName: 'X Agency',
+    status: 'researching',
+  });
+  markImportAttemptCompleted(localStorage, `${ACCOUNT_A}:provider:x-agency`);
+  removeSavedProvider('x-agency');
+  handleInsuranceAuthIdentity(null);
+  upsertSavedProvider({
+    providerSlug: 'x-agency',
+    providerName: 'X Agency',
+    status: 'researching',
+  });
+  const guestRow = loadState().savedProviders.find((row) => row.providerSlug === 'x-agency');
+  assert.ok(guestRow);
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  assert.equal(providerBlockedByUnsave(localStorage, ACCOUNT_A, guestRow!), false);
+
+  handleInsuranceAuthIdentity(null);
+  const first = addToolSnapshot({ toolId: 'aca_subsidy', title: 'Same title', summary: 's', href: '/x' });
+  assert.ok(first);
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  markImportAttemptCompleted(localStorage, calculatorImportFingerprint(ACCOUNT_A, first!));
+  removeToolSnapshot(first!.id);
+  handleInsuranceAuthIdentity(null);
+  const second = addToolSnapshot({ toolId: 'aca_subsidy', title: 'Same title', summary: 's', href: '/x' });
+  assert.ok(second);
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  const retry = guestCalculatorSnapshotsForMerge();
+  assert.equal(retry.some((row) => row.id === first!.id), false);
+  assert.equal(retry.some((row) => row.id === second!.id), true);
 });

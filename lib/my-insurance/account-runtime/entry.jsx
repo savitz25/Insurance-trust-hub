@@ -7,6 +7,7 @@ import { ResearchWalletPanel } from '@/components/my-insurance/research-wallet-p
 import { SaveProviderButton } from '@/components/my-insurance/save-provider-button';
 import { SaveResearchSessionButton } from '@/components/my-insurance/save-research-session-button';
 import { SaveCalculatorButton } from '@/components/my-insurance/save-calculator-button';
+import { SaveResearchWalletButton } from '@/components/my-insurance/save-research-wallet-button';
 import { Navbar } from '@/components/navbar';
 import * as W from '@/lib/my-insurance/research-wallet';
 import * as ST from '@/lib/my-insurance/storage';
@@ -39,6 +40,19 @@ globalThis.__mount = (page, initial = null) => {
         calculatorId="aca_subsidy"
         title="Calc one"
         snapshot={{ inputs: { a: 1 }, outputs: { b: 2 }, summary: 's' }}
+      />
+    ),
+    plan: (
+      <SaveResearchWalletButton
+        mode="plan"
+        plan={{
+          planId: 'new-plan',
+          planYear: 2026,
+          name: 'New plan',
+          issuerName: 'Issuer',
+          xrayPath: '/x',
+          source: 'plan_explorer',
+        }}
       />
     ),
   };

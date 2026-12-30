@@ -76,6 +76,64 @@ export function markImportAttemptCompleted(storage: AttemptStorage, fingerprint:
   storage.setItem(activeImportAttemptStorageKey(), JSON.stringify(map));
 }
 
+export function providerSlugFingerprint(accountId: string, slug: string): string {
+  return `${accountId}:provider:${slug}`;
+}
+
+export function providerInstanceFingerprint(
+  accountId: string,
+  row: { providerSlug: string; id?: string; savedAt?: string },
+): string {
+  return `${accountId}:provider:${row.providerSlug}::${row.id || row.savedAt || 'row'}`;
+}
+
+export function calculatorIdFingerprint(accountId: string, snapshotId: string): string {
+  return `${accountId}:calc:${snapshotId}`;
+}
+
+export function sessionHrefFingerprint(accountId: string, resumeHref: string): string {
+  return `${accountId}:session:${resumeHref}`;
+}
+
+function providerUnsaveKey(accountId: string, slug: string): string {
+  return `${accountId}:provider-unsave:${slug}`;
+}
+
+/** Remember when this agency was unsaved so an older leftover copy stays deleted. */
+export function markProviderUnsaved(
+  storage: AttemptStorage,
+  accountId: string,
+  slug: string,
+  unsavedAt = new Date().toISOString(),
+): void {
+  clearDurableImportAttempt(storage, providerSlugFingerprint(accountId, slug));
+  const map = readAttemptMap(storage);
+  map[providerUnsaveKey(accountId, slug)] = unsavedAt;
+  storage.setItem(activeImportAttemptStorageKey(), JSON.stringify(map));
+}
+
+export function providerUnsavedAt(
+  storage: AttemptStorage,
+  accountId: string,
+  slug: string,
+): string | null {
+  const value = readAttemptMap(storage)[providerUnsaveKey(accountId, slug)];
+  return typeof value === 'string' && value ? value : null;
+}
+
+/** Older leftover rows stay deleted. A later guest save (newer savedAt) may import. */
+export function providerBlockedByUnsave(
+  storage: AttemptStorage,
+  accountId: string,
+  row: { providerSlug: string; savedAt?: string },
+): boolean {
+  const unsavedAt = providerUnsavedAt(storage, accountId, row.providerSlug);
+  if (!unsavedAt) return false;
+  const savedAt = row.savedAt || '';
+  if (!savedAt) return true;
+  return savedAt < unsavedAt;
+}
+
 function doneKey(fingerprint: string): string {
   return `${fingerprint}::done`;
 }

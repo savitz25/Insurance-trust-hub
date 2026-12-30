@@ -199,6 +199,20 @@ export function prescriptionIdentity(item: Pick<PrescriptionItem, 'id' | 'name' 
   return `${item.name}|${item.strength}|${item.form}|${item.dosage}`.toLowerCase();
 }
 
+/**
+ * Apply on-screen edits on top of the cloud list. Cloud rows stay; user-added
+ * rows are kept. Do not replace the cloud list with the on-screen list alone.
+ */
+export function mergeDirtyPrescriptionsWithCloud(
+  cloudItems: PrescriptionItem[],
+  userItems: PrescriptionItem[],
+  dirty: boolean,
+  accountId?: string | null,
+): PrescriptionItem[] {
+  if (!dirty) return cloudItems;
+  return combinePrescriptionLists(cloudItems, userItems, accountId);
+}
+
 /** Union cloud/account items with claimed guest items. Cloud rows stay. */
 export function combinePrescriptionLists(
   accountItems: PrescriptionItem[],

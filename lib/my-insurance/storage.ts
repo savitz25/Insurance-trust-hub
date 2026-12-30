@@ -38,7 +38,11 @@ import {
   pullOverflowRows,
   pushAccountOverflow,
 } from '@/lib/my-insurance/account-overflow';
-import { importAttemptCompleted } from '@/lib/my-insurance/guest-import-plan';
+import {
+  importAttemptCompleted,
+  markImportAttemptCompleted,
+  markProviderUnsaved,
+} from '@/lib/my-insurance/guest-import-plan';
 import {
   gateShortlistAdd,
   getShortlisted,
@@ -54,7 +58,7 @@ export function calculatorImportFingerprint(
   accountId: string,
   snap: Pick<ToolSnapshot, 'id' | 'toolId' | 'title'>,
 ): string {
-  return `${accountId}:calc:${snap.toolId}::${snap.title}`;
+  return `${accountId}:calc:${snap.id}`;
 }
 
 function emptyState(): MyInsuranceState {
@@ -169,6 +173,27 @@ function normalizeState(raw: unknown): MyInsuranceState | null {
   };
 }
 
+/** Overflow agencies must return with an id and a plan. */
+export function attachOverflowProvider(
+  row: SavedProvider,
+  state: MyInsuranceState,
+): SavedProvider {
+  const plan =
+    (row.planId ? state.plans.find((p) => p.id === row.planId) : null) ??
+    state.plans.find((p) => p.id === state.activePlanId) ??
+    state.plans[0] ??
+    null;
+  const normalized = normalizeProvider({
+    ...row,
+    id: row.id || newId(),
+    planId: row.planId || plan?.id || null,
+  });
+  if (plan && !plan.savedProviderIds.includes(normalized.id)) {
+    plan.savedProviderIds = [normalized.id, ...plan.savedProviderIds];
+  }
+  return normalized;
+}
+
 function listNonArchived(plans: CoveragePlan[]): CoveragePlan[] {
   return plans
     .filter((p) => p.status !== 'archived')
@@ -263,7 +288,24 @@ export function saveState(state: MyInsuranceState): { ok: true } | { ok: false; 
       new Set(savedProviders.map((row) => row.providerSlug)),
     );
     if (extraProviders.length > 0) {
-      savedProviders = [...savedProviders, ...extraProviders.map(normalizeProvider)];
+      if (state.plans.length === 0) {
+        const ts = nowIso();
+        const planId = newId();
+        state.plans = [
+          {
+            id: planId,
+            label: 'My coverage research',
+            protectFocus: [],
+            status: 'active',
+            createdAt: ts,
+            updatedAt: ts,
+            savedProviderIds: [],
+          },
+        ];
+        state.activePlanId = planId;
+      }
+      const attached = extraProviders.map((row) => attachOverflowProvider(row, state));
+      savedProviders = [...savedProviders, ...attached];
     }
   } else {
     savedProviders = savedProviders.slice(0, MAX_SAVED_PROVIDERS);
@@ -578,10 +620,7 @@ export function duplicatePlan(planId: string): CoveragePlan | null {
     })),
   };
   state.plans = [plan, ...state.plans].slice(0, MAX_PLANS);
-  state.savedProviders = [...clonedProviders, ...state.savedProviders].slice(
-    0,
-    MAX_SAVED_PROVIDERS
-  );
+  state.savedProviders = [...clonedProviders, ...state.savedProviders];
   state.activePlanId = plan.id;
   saveState(state);
   return plan;
@@ -780,7 +819,7 @@ export function upsertSavedProvider(
     updatedAt: ts,
     owner: ownerForNewPlan(),
   };
-  state.savedProviders = [saved, ...state.savedProviders].slice(0, MAX_SAVED_PROVIDERS);
+  state.savedProviders = [saved, ...state.savedProviders];
   plan.savedProviderIds = [saved.id, ...plan.savedProviderIds.filter((id) => id !== saved.id)];
   plan.updatedAt = ts;
   state.plans = state.plans.map((p) => (p.id === plan!.id ? plan! : p));
@@ -841,6 +880,10 @@ export function removeSavedProvider(providerSlug: string, planId?: string): void
       updatedAt: ts,
     }));
     saveState(state);
+    const accountId = activeAccountPartition();
+    if (isOpaqueAccountId(accountId) && typeof localStorage !== 'undefined') {
+      markProviderUnsaved(localStorage, accountId, providerSlug);
+    }
   }
 }
 
@@ -986,11 +1029,7 @@ export function addToolSnapshot(input: AddToolSnapshotInput): ToolSnapshot | nul
     owner: ownerForNewPlan(),
   };
   const existing = plan.toolSnapshots ?? [];
-  // Replace same toolId snapshot to avoid unbounded growth
-  const nextSnaps = [snap, ...existing.filter((s) => s.toolId !== snap.toolId)].slice(
-    0,
-    SNAPSHOT_DEVICE_CAP,
-  );
+  const nextSnaps = [snap, ...existing.filter((s) => s.toolId !== snap.toolId)];
   const nextPlan: CoveragePlan = {
     ...plan,
     toolSnapshots: nextSnaps,
@@ -1016,6 +1055,13 @@ export function removeToolSnapshot(snapshotId: string, planId?: string): void {
   };
   state.plans = state.plans.map((p) => (p.id === plan!.id ? nextPlan : p));
   saveState(state);
+  const accountId = activeAccountPartition();
+  if (isOpaqueAccountId(accountId) && typeof localStorage !== 'undefined') {
+    markImportAttemptCompleted(
+      localStorage,
+      calculatorImportFingerprint(accountId, { id: snapshotId, toolId: '', title: '' }),
+    );
+  }
 }
 
 export function getToolSnapshots(planId?: string): ToolSnapshot[] {
@@ -1027,10 +1073,7 @@ export function getToolSnapshots(planId?: string): ToolSnapshot[] {
 
 function calculatorAlreadyImported(accountId: string, snap: ToolSnapshot): boolean {
   if (typeof localStorage === 'undefined') return false;
-  return (
-    importAttemptCompleted(localStorage, calculatorImportFingerprint(accountId, snap)) ||
-    importAttemptCompleted(localStorage, `${accountId}:calc:${snap.id}`)
-  );
+  return importAttemptCompleted(localStorage, calculatorImportFingerprint(accountId, snap));
 }
 
 /** Guest-labelled calculator snapshots, plus this account's copy for a failed-upload retry. */
@@ -1057,6 +1100,43 @@ export function guestCalculatorSnapshotsForMerge(): ToolSnapshot[] {
   } catch {
     return [];
   }
+}
+
+export function planHasGuestDetails(plan: CoveragePlan): boolean {
+  const defaultLabel = 'My coverage research';
+  const label = (plan.label || '').trim();
+  const hasLabel = Boolean(label) && label !== defaultLabel;
+  const hasFocus = Array.isArray(plan.protectFocus) && plan.protectFocus.length > 0;
+  const loc = plan.location;
+  const hasLocation = Boolean(loc && (loc.zip || loc.state || loc.city || loc.label));
+  const hasNotes = Boolean((plan.notes || '').trim());
+  return hasLabel || hasFocus || hasLocation || hasNotes;
+}
+
+function copyGuestPlanDetailsIntoAccount(
+  accountState: MyInsuranceState,
+  guestPlans: CoveragePlan[],
+): MyInsuranceState {
+  const source = guestPlans.find(planHasGuestDetails);
+  if (!source) return accountState;
+  const target =
+    accountState.plans.find((plan) => plan.id === accountState.activePlanId) ??
+    accountState.plans[0];
+  if (!target) return accountState;
+  const nextPlan: CoveragePlan = {
+    ...target,
+    label:
+      (!target.label || target.label === 'My coverage research') && source.label
+        ? source.label
+        : target.label,
+    protectFocus: target.protectFocus.length > 0 ? target.protectFocus : source.protectFocus,
+    location: target.location ?? source.location,
+    notes: target.notes || source.notes,
+  };
+  return {
+    ...accountState,
+    plans: accountState.plans.map((plan) => (plan.id === nextPlan.id ? nextPlan : plan)),
+  };
 }
 
 function splitOwnedRows<T extends { owner?: string }>(
@@ -1089,12 +1169,31 @@ export function claimImportedGuestStore(accountId: string): void {
     const claimedSnaps = parsed.plans.flatMap(
       (plan) => splitOwnedRows(plan.toolSnapshots ?? [], accountId).claimed,
     );
-    if (providers.claimed.length === 0 && claimedSnaps.length === 0) return;
+    const guestStoreEligible = guestRowEligibleForAccountUpload(
+      { owner: parsed.owner },
+      accountId,
+    );
+    const guestPlansWithDetails = parsed.plans.filter(planHasGuestDetails);
+    if (
+      providers.claimed.length === 0 &&
+      claimedSnaps.length === 0 &&
+      !(guestStoreEligible && guestPlansWithDetails.length > 0)
+    ) {
+      return;
+    }
 
     let accountState = loadState();
     if (accountState.plans.length === 0) {
-      createPlan({ label: 'My coverage research' });
+      const source = guestStoreEligible ? guestPlansWithDetails[0] : undefined;
+      createPlan({
+        label: source?.label || 'My coverage research',
+        protectFocus: source?.protectFocus,
+        location: source?.location,
+        notes: source?.notes,
+      });
       accountState = loadState();
+    } else if (guestStoreEligible && guestPlansWithDetails.length > 0) {
+      accountState = copyGuestPlanDetailsIntoAccount(accountState, guestPlansWithDetails);
     }
 
     const existingSlugs = new Set(accountState.savedProviders.map((p) => p.providerSlug));
@@ -1162,9 +1261,12 @@ export function claimImportedGuestStore(accountId: string): void {
       })),
       owner: parsed.owner === 'guest' ? undefined : parsed.owner,
     };
+    const remainHasUnlabelledDetails =
+      !guestStoreEligible && remainState.plans.some(planHasGuestDetails);
     const remainEmpty =
       remainState.savedProviders.length === 0 &&
-      remainState.plans.every((plan) => (plan.toolSnapshots ?? []).length === 0);
+      remainState.plans.every((plan) => (plan.toolSnapshots ?? []).length === 0) &&
+      !remainHasUnlabelledDetails;
     if (remainEmpty) {
       removeGuestItem(MY_INSURANCE_STORE_KEY);
       removeGuestItem(MY_INSURANCE_STORE_KEY_LEGACY);
