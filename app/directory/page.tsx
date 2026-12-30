@@ -169,7 +169,7 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
       </>
     );
   }
-  let initial: {providers:Provider[];total:number};
+  let initial: {providers:Provider[];total:number;totalApproximate?:boolean};
   try { initial=await searchProviders(searchArgs()); }
   catch {
     return (
@@ -179,13 +179,14 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
       </>
     );
   }
-  let {providers:rawProviders,total}=initial;
+  let {providers:rawProviders,total,totalApproximate=false}=initial;
 
   if (!zipParam && zipGeo && specialty && total === 0) {
     const retryLocal = await searchProviders(searchArgs(''));
     if (retryLocal.total > 0) {
       rawProviders = retryLocal.providers;
       total = retryLocal.total;
+      totalApproximate = retryLocal.totalApproximate ?? false;
       loaFallback = true;
     }
   }
@@ -199,6 +200,7 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
     });
     rawProviders = retry.providers;
     total = retry.total;
+    totalApproximate = retry.totalApproximate ?? false;
   }
 
   const providers = sortProviders(rawProviders, sort, query);
@@ -879,6 +881,7 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
               showing={providers.length}
               page={page}
               pageSize={pageSize}
+              totalApproximate={totalApproximate}
               className="mb-6"
             />
           </Suspense>
@@ -946,6 +949,7 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
                 total={total}
                 pageSize={pageSize}
                 searchParams={filterParams}
+                totalApproximate={totalApproximate}
               />
             </>
           )}

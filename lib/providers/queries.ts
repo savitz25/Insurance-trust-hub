@@ -28,6 +28,7 @@ import {
   applyConsumerDiscoveryLicenseFilter,
   publicAdjusterMatchOrClause,
 } from '@/lib/directory/discovery-license-filter';
+import { boundPlannedDirectoryTotal } from './planned-directory-total';
 
 /**
  * Phase 1 — public directory returns verified TrustState only.
@@ -39,7 +40,7 @@ function onlyVerifiedResearch(providers: Provider[]): Provider[] {
 
 export async function getProviders(
   filters: ProviderFilters = {}
-): Promise<{ providers: Provider[]; total: number }> {
+): Promise<{ providers: Provider[]; total: number; totalApproximate?: boolean }> {
   // TH-DISCOVERY-002B: a pure county-grain lookup (no zip) is a new call shape -- the live
   // /directory page always supplies zip and launchCountyId together (both derived from the same
   // resolved zipGeo), so getProviders({launchCountyId}) alone was previously unreachable and its
@@ -158,7 +159,17 @@ export async function getProviders(
 
     providers = providers.slice(0, limit);
 
-    return { providers, total: count ?? providers.length };
+    const bounded = boundPlannedDirectoryTotal({
+      offset,
+      limit,
+      pageLength: providers.length,
+      plannedCount: count,
+    });
+    return {
+      providers,
+      total: bounded.total,
+      totalApproximate: bounded.approximate || undefined,
+    };
   } catch (caught) {
     captureProviderStatementTimeout(caught, {
       route: PROVIDERS_STATEMENT_ROUTE,
@@ -206,7 +217,7 @@ export async function getProviderBySlug(slug: string): Promise<Provider | null> 
 
 export async function searchProviders(
   filters: ProviderFilters
-): Promise<{ providers: Provider[]; total: number }> {
+): Promise<{ providers: Provider[]; total: number; totalApproximate?: boolean }> {
   return getProviders(filters);
 }
 

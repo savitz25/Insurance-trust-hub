@@ -26,6 +26,15 @@ export function directoryTotalPages(total: number, pageSize = DIRECTORY_PAGE_SIZ
   return Math.max(1, Math.ceil(total / pageSize));
 }
 
+/** Planned Postgres estimates are labeled; exact page-end totals are not. */
+export function formatDirectoryTotalLabel(
+  total: number,
+  approximate?: boolean
+): string {
+  const n = total.toLocaleString();
+  return approximate ? `about ${n}` : n;
+}
+
 export function clampDirectoryPage(page: number, totalPages: number): number {
   if (totalPages <= 0) return 1;
   return Math.min(Math.max(1, page), totalPages);
