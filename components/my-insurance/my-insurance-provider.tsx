@@ -76,7 +76,7 @@ import {
 } from '@/lib/my-insurance/guest-import-plan';
 import { activeAccountPartition } from '@/lib/my-insurance/device-partition';
 import type { GuestSavedProvider } from '@/lib/my-insurance/types';
-import { prefetchSignedInDrugBasket } from '@/lib/my-insurance/drug-basket-prefetch';
+import { clearDrugBasketPrefetch, prefetchSignedInDrugBasket } from '@/lib/my-insurance/drug-basket-prefetch';
 import { toast } from 'sonner';
 
 type AuthContext = 'provider' | 'general';
@@ -214,10 +214,6 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
         const hrefFp = pending.payload.resumeHref
           ? sessionHrefFingerprint(bound.accountId, pending.payload.resumeHref)
           : '';
-        if (hrefFp && importAttemptCompleted(localStorage, hrefFp)) {
-          consumePendingSaveAction();
-          return;
-        }
         const res = await saveResearchSessionAction(pending.payload, { sendEmail: true }, bound.accountId);
         if (res.ok) {
           consumePendingSaveAction();
@@ -266,6 +262,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
               combined.length === 1 ? '' : 's'
             } saved in the My Insurance workspace`,
           });
+          clearDrugBasketPrefetch(bound.accountId);
           window.dispatchEvent(new CustomEvent('ith-my-insurance-drug-basket'));
         } else {
           toast.error(res.error);
@@ -338,29 +335,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
     if (overflowProviders.length > 0) {
       pushAccountOverflow(accountId, { providers: overflowProviders });
     }
-    const parkedProviders: Array<GuestSavedProvider & { id?: string }> = [];
-    for (const p of loadAccountOverflow(accountId).providers as Array<{
-      providerSlug?: string;
-      providerName?: string;
-      savedAt?: string;
-      id?: string;
-      owner?: string;
-    }>) {
-      if (!p?.providerSlug || cloudSlugs.has(p.providerSlug)) continue;
-      const row = {
-        providerSlug: p.providerSlug,
-        providerName: p.providerName || p.providerSlug,
-        savedAt: p.savedAt || new Date().toISOString(),
-        owner: p.owner,
-        id: p.id,
-      };
-      if (providerBlockedByUnsave(attemptStorage, accountId, row)) continue;
-      if (importAttemptCompleted(attemptStorage, providerInstanceFingerprint(accountId, row))) {
-        continue;
-      }
-      parkedProviders.push(row);
-    }
-    const unsentProviders: Array<GuestSavedProvider & { id?: string }> = [...toCloud, ...parkedProviders].filter(
+    const unsentProviders: Array<GuestSavedProvider & { id?: string }> = toCloud.filter(
       (p, index, list) =>
         list.findIndex((row) => row.providerSlug === p.providerSlug) === index,
     );
@@ -623,6 +598,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       const nextUser = session?.user ?? null;
       if (event === 'SIGNED_OUT') {
         handleInsuranceAuthIdentity(null);
+        clearDrugBasketPrefetch();
         setUser(null);
         rememberCloudSlugs(null, []);
         setSavedProviderSlugs(new Set(localProviderSlugs()));
@@ -722,6 +698,7 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
       syncAuthContinuity,
       signOutLocal: async () => {
         handleInsuranceAuthIdentity(null);
+        clearDrugBasketPrefetch();
         const supabase = createBrowserSupabaseClient();
         await supabase?.auth.signOut();
         setUser(null);

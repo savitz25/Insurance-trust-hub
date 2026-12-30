@@ -5,12 +5,16 @@ import { BookmarkPlus, Check, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import {
-  clearWalletUnsynced,
+  clearWalletUnsyncedIncluded,
   finalizeWalletGuestClaim,
   mergeSignedInWalletFromGuest,
   saveExplorerSessionToWallet,
   saveResearchWallet,
+  snapshotWalletUnsynced,
   upsertWalletPlan,
+  WALLET_FULL_MESSAGE,
+  walletCannotFitPlan,
+  walletPlanWouldExceedCap,
   type WalletSavedPlan,
 } from '@/lib/my-insurance/research-wallet';
 import {
@@ -62,6 +66,7 @@ export function SaveResearchWalletButton(props: Props) {
   const mi = useMyInsuranceOptional();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [fullMessage, setFullMessage] = useState<string | null>(null);
 
   async function handleSave() {
     if (saving || saved) return;
@@ -84,18 +89,62 @@ export function SaveResearchWalletButton(props: Props) {
           trackMarketplaceEvent('wallet_save_drug', { count: props.drugs.length });
         }
         trackMarketplaceEvent('wallet_save_plan', { type: 'session' });
-      } else {
-        upsertWalletPlan(props.plan);
-        trackMarketplaceEvent('wallet_save_plan', { planId: props.plan.planId });
-      }
-
-      if (mi?.user) {
+      } else if (mi?.user) {
         const started = captureAccountFlight();
         const bound = await bindSignedInWriteForFlight(started, mi.user.id);
         if (!bound.ok) {
           toast.error(bound.error || 'Could not store in My Insurance');
           return;
         }
+        const read = await getResearchWalletCloudAction();
+        const listedId = read.ok ? read.accountId : null;
+        if (!read.ok || !cloudReadMatchesTab(started, listedId)) {
+          toast.error(read.ok ? 'Could not store in My Insurance' : read.error);
+          return;
+        }
+        const current = mergeSignedInWalletFromGuest(bound.accountId, read.payload);
+        if (walletCannotFitPlan(current.wallet, props.plan)) {
+          setFullMessage(WALLET_FULL_MESSAGE);
+          toast.error(WALLET_FULL_MESSAGE);
+          return;
+        }
+        upsertWalletPlan(props.plan);
+        trackMarketplaceEvent('wallet_save_plan', { planId: props.plan.planId });
+        const included = snapshotWalletUnsynced(bound.accountId);
+        const fitted = mergeSignedInWalletFromGuest(bound.accountId, read.payload);
+        const localSave = saveResearchWallet(fitted.wallet, {
+          preserveUpdatedAt: fitted.hadCloud,
+          skipUnsynced: true,
+        });
+        if (!localSave.ok) {
+          toast.error(localSave.error);
+          return;
+        }
+        const cloudSave = await saveResearchWalletCloudAction(fitted.wallet, bound.accountId);
+        if (!cloudSave.ok) {
+          toast.error(cloudSave.error || 'Could not store in My Insurance');
+          return;
+        }
+        clearWalletUnsyncedIncluded(bound.accountId, included);
+        finalizeWalletGuestClaim(bound.accountId, fitted.leftover);
+      } else {
+        if (walletPlanWouldExceedCap(props.plan)) {
+          setFullMessage(WALLET_FULL_MESSAGE);
+          toast.error(WALLET_FULL_MESSAGE);
+          return;
+        }
+        upsertWalletPlan(props.plan);
+        trackMarketplaceEvent('wallet_save_plan', { planId: props.plan.planId });
+      }
+
+      if (mi?.user && props.mode === 'session') {
+        const started = captureAccountFlight();
+        const bound = await bindSignedInWriteForFlight(started, mi.user.id);
+        if (!bound.ok) {
+          toast.error(bound.error || 'Could not store in My Insurance');
+          return;
+        }
+        const included = snapshotWalletUnsynced(bound.accountId);
         const read = await getResearchWalletCloudAction();
         const listedId = read.ok ? read.accountId : null;
         if (!read.ok || !cloudReadMatchesTab(started, listedId)) {
@@ -116,7 +165,7 @@ export function SaveResearchWalletButton(props: Props) {
           toast.error(cloudSave.error || 'Could not store in My Insurance');
           return;
         }
-        clearWalletUnsynced(bound.accountId);
+        clearWalletUnsyncedIncluded(bound.accountId, included);
         finalizeWalletGuestClaim(bound.accountId, fitted.leftover);
       }
 
@@ -143,25 +192,30 @@ export function SaveResearchWalletButton(props: Props) {
     (props.mode === 'plan' ? 'Save plan to wallet' : 'Save research to wallet');
 
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size={size}
-      className={cn(
-        'gap-1.5 border-[#0284C7]/30 bg-white text-[#0A2540] hover:bg-[#E0F2FE]',
-        props.className
-      )}
-      disabled={saving || saved}
-      onClick={() => void handleSave()}
-    >
-      {saving ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      ) : saved ? (
-        <Check className="h-3.5 w-3.5 text-[#0284C7]" />
-      ) : (
-        <BookmarkPlus className="h-3.5 w-3.5" />
-      )}
-      {saved ? 'Saved to wallet' : saving ? 'Saving…' : label}
-    </Button>
+    <div className="flex flex-col items-start gap-1">
+      <Button
+        type="button"
+        variant="outline"
+        size={size}
+        className={cn(
+          'gap-1.5 border-[#0284C7]/30 bg-white text-[#0A2540] hover:bg-[#E0F2FE]',
+          props.className
+        )}
+        disabled={saving || saved}
+        onClick={() => void handleSave()}
+      >
+        {saving ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : saved ? (
+          <Check className="h-3.5 w-3.5 text-[#0284C7]" />
+        ) : (
+          <BookmarkPlus className="h-3.5 w-3.5" />
+        )}
+        {saved ? 'Saved to wallet' : saving ? 'Saving…' : label}
+      </Button>
+      {fullMessage ? (
+        <p className="text-sm text-rose-700">{fullMessage}</p>
+      ) : null}
+    </div>
   );
 }

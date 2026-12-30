@@ -37,6 +37,7 @@ function fixture(kind, { failure = false, deferred = false, guest = false } = {}
       accountFlightApplies: () => true,
     },
     '@/lib/my-insurance/drug-basket-local': { saveLocalAccountDrugBasket() {} },
+    '@/lib/my-insurance/drug-basket-prefetch': { clearDrugBasketPrefetch() {}, takeDrugBasketPrefetch() {}, prefetchSignedInDrugBasket() {} },
     '@/lib/my-insurance/guest-import-plan': {
       markImportAttemptCompleted() {},
       importAttemptCompleted: () => false,

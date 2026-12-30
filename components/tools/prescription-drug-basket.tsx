@@ -114,7 +114,17 @@ export function PrescriptionDrugBasket() {
         : [];
 
       if (accountKey !== 'guest') {
-        const res = await takeDrugBasketPrefetch(accountKey);
+        let res: Awaited<ReturnType<typeof takeDrugBasketPrefetch>>;
+        try {
+          res = await takeDrugBasketPrefetch(accountKey);
+        } catch {
+          if (cancelled) return;
+          setItems((prev) => (dirtyRef.current && prev.length > 0 ? prev : draftLocal));
+          setHydrated(true);
+          setCloudReady(false);
+          setLoadError('Could not load your list');
+          return;
+        }
         if (cancelled) return;
         const startedAfter = captureAccountFlight();
         if (!res.ok) {
@@ -321,6 +331,7 @@ export function PrescriptionDrugBasket() {
         const res = await deleteDrugBasketAction(bound.accountId);
         if (res.ok) {
           clearLocalAccountDrugBasket();
+          clearDrugBasketPrefetch(mi.user.id);
           setLoadedFromAccount(false);
           toast.success('Account basket deleted');
         } else {

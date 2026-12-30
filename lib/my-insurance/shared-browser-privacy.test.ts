@@ -37,6 +37,7 @@ import {
   claimImportedGuestWallet,
   clearResearchWalletLocal,
   clearWalletUnsynced,
+  clearWalletUnsyncedIncluded,
   collectGuestWalletForAccount,
   finalizeWalletGuestClaim,
   fitGuestWalletIntoAccount,
@@ -46,18 +47,24 @@ import {
   loadWalletUnsynced,
   MAX_DOCTORS,
   MAX_NOTES,
+  MAX_PLANS,
   mergeSignedInWalletFromGuest,
+  removeWalletDoctor,
   saveResearchWallet,
+  snapshotWalletUnsynced,
   stripClaimedGuestWallet,
   updateWalletNotes,
   updateWalletPreferences,
   upsertWalletDoctor,
   upsertWalletPlan,
+  WALLET_FULL_MESSAGE,
+  walletPlanWouldExceedCap,
 } from './research-wallet';
 import {
   addToolSnapshot,
   calculatorImportFingerprint,
   claimImportedGuestStore,
+  createPlan,
   guestCalculatorSnapshotsForMerge,
   loadState,
   MAX_SAVED_PROVIDERS,
@@ -1427,4 +1434,162 @@ test('unsave then a new guest save can import while deleted calculator ids stay 
   const retry = guestCalculatorSnapshotsForMerge();
   assert.equal(retry.some((row) => row.id === first!.id), false);
   assert.equal(retry.some((row) => row.id === second!.id), true);
+});
+
+test('guest wallet claim moves rows off the shared key before cloud save', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  upsertWalletDoctor({ npi: '8888888888', name: 'GuestDoc' });
+  updateWalletNotes('GUESTNOTE');
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestWallet(ACCOUNT_A);
+  assert.equal((localStorage.getItem('ith:research-wallet:v1') || '').includes('GuestDoc'), false);
+  assert.equal(loadResearchWallet().doctors.some((row) => row.name === 'GuestDoc'), true);
+  assert.equal(loadResearchWallet().notes.includes('GUESTNOTE'), true);
+  const unsynced = loadWalletUnsynced(ACCOUNT_A);
+  assert.equal(Boolean(unsynced?.doctors.some((row) => row.name === 'GuestDoc')), true);
+  handleInsuranceAuthIdentity(ACCOUNT_B);
+  assert.equal(guestWalletForAccountUpload(ACCOUNT_B), null);
+  assert.equal(loadResearchWallet().doctors.some((row) => row.name === 'GuestDoc'), false);
+});
+
+test('overflow refill marks the refilled row unsynced', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  saveResearchWallet({
+    version: 1,
+    updatedAt: 't',
+    plans: [],
+    doctors: Array.from({ length: MAX_DOCTORS }, (_, i) => ({
+      id: `d${i}`,
+      npi: String(1000000000 + i),
+      name: `C${i}`,
+      savedAt: '2025-01-01',
+      owner: ACCOUNT_A,
+    })),
+    drugs: [],
+    preferences: {},
+    notes: 'n',
+    owner: ACCOUNT_A,
+  });
+  handleInsuranceAuthIdentity(null);
+  upsertWalletDoctor({ npi: '9999999999', name: 'GuestDoc' });
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestWallet(ACCOUNT_A);
+  assert.equal(
+    loadAccountOverflow(ACCOUNT_A).walletDoctors.some(
+      (row) => (row as { name?: string }).name === 'GuestDoc',
+    ),
+    true,
+  );
+  const kept = loadResearchWallet().doctors.filter((row) => row.id !== 'd3');
+  saveResearchWallet({ ...loadResearchWallet(), doctors: kept, owner: ACCOUNT_A });
+  assert.equal(loadResearchWallet().doctors.some((row) => row.name === 'GuestDoc'), true);
+  assert.equal(
+    Boolean(loadWalletUnsynced(ACCOUNT_A)?.doctors.some((row) => row.name === 'GuestDoc')),
+    true,
+  );
+});
+
+test('Save plan is blocked when the wallet plan list is at its cap', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  saveResearchWallet({
+    version: 1,
+    updatedAt: 't',
+    plans: Array.from({ length: MAX_PLANS }, (_, i) => ({
+      id: `p${i}`,
+      planId: `P${i}`,
+      planYear: 2026,
+      name: `PN${i}`,
+      issuerName: 'I',
+      xrayPath: '/x',
+      savedAt: 't',
+      source: 'x',
+      owner: ACCOUNT_A,
+    })),
+    doctors: [],
+    drugs: [],
+    preferences: {},
+    notes: 'n',
+    owner: ACCOUNT_A,
+  });
+  assert.equal(walletPlanWouldExceedCap({ planId: 'GP', planYear: 2026 }), true);
+  const before = loadResearchWallet().plans.length;
+  upsertWalletPlan({
+    planId: 'GP',
+    planYear: 2026,
+    name: 'NewPlan',
+    issuerName: 'I',
+    xrayPath: '/x',
+    source: 'x',
+  });
+  assert.equal(loadResearchWallet().plans.length, before);
+  assert.equal(loadResearchWallet().plans.some((row) => row.name === 'NewPlan'), false);
+  assert.equal(WALLET_FULL_MESSAGE.includes('wallet is full'), true);
+});
+
+test('a finished save keeps unsynced edits made while that save ran', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  updateWalletNotes('first second');
+  const included = snapshotWalletUnsynced(ACCOUNT_A);
+  updateWalletNotes('first second THIRD');
+  upsertWalletDoctor({ npi: '3333333333', name: 'DuringSave' });
+  clearWalletUnsyncedIncluded(ACCOUNT_A, included);
+  const leftover = loadWalletUnsynced(ACCOUNT_A);
+  assert.equal(leftover?.notes, 'first second THIRD');
+  assert.equal(Boolean(leftover?.doctors.some((row) => row.name === 'DuringSave')), true);
+});
+
+test('a guest doctor removed after a failed import does not return on the next merge', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  upsertWalletDoctor({ npi: '8888888888', name: 'GuestDoc' });
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestWallet(ACCOUNT_A);
+  const doctor = loadResearchWallet().doctors[0];
+  assert.equal(doctor?.name, 'GuestDoc');
+  removeWalletDoctor(doctor!.id);
+  assert.equal(loadResearchWallet().doctors.length, 0);
+  const merged = mergeSignedInWalletFromGuest(ACCOUNT_A, {
+    version: 1,
+    updatedAt: 't',
+    plans: [],
+    doctors: [],
+    drugs: [],
+    preferences: {},
+    notes: '',
+    owner: ACCOUNT_A,
+  });
+  assert.equal(merged.wallet.doctors.some((row) => row.name === 'GuestDoc'), false);
+});
+
+test('createPlan guest plans are labelled and all of them carry into the account', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  createPlan({
+    label: 'Home plan',
+    notes: 'roof notes',
+    protectFocus: ['health'],
+    location: { zip: '33101', state: 'FL' },
+  });
+  createPlan({
+    label: 'Car plan',
+    notes: 'car notes',
+    protectFocus: ['health'],
+    location: { zip: '33101', state: 'FL' },
+  });
+  const guestPlans = loadState().plans;
+  assert.equal(guestPlans.every((plan) => plan.owner === 'guest'), true);
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestStore(ACCOUNT_A);
+  const account = loadState().plans.map((plan) => plan.label).sort();
+  assert.equal(account.includes('Home plan'), true);
+  assert.equal(account.includes('Car plan'), true);
+  const guestRemain = JSON.parse(localStorage.getItem(MY_INSURANCE_STORE_KEY) || '{"plans":[]}').plans as Array<{
+    label?: string;
+  }>;
+  assert.equal(guestRemain.some((plan) => plan.label === 'Home plan'), false);
+  assert.equal(guestRemain.some((plan) => plan.label === 'Car plan'), false);
 });

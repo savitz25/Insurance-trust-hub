@@ -100,6 +100,7 @@ export const MAX_PLANS = 40;
 export const MAX_DOCTORS = 20;
 export const MAX_DRUGS = 30;
 export const MAX_NOTES = 2000;
+export const WALLET_FULL_MESSAGE = 'Your wallet is full, remove one to add another';
 
 export type WalletUnsyncedDelta = {
   plans: WalletSavedPlan[];
@@ -129,6 +130,68 @@ function emptyWalletUnsynced(): WalletUnsyncedDelta {
     notesTouched: false,
     preferencesTouched: false,
   };
+}
+
+export function snapshotWalletUnsynced(accountId: string): WalletUnsyncedDelta {
+  return loadWalletUnsynced(accountId) ?? emptyWalletUnsynced();
+}
+
+function sameWalletRow<T>(a: T, b: T): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Drop only the unsynced edits that a finished save already included. */
+export function clearWalletUnsyncedIncluded(
+  accountId: string,
+  included: WalletUnsyncedDelta | null | undefined,
+): void {
+  if (!isOpaqueAccountId(accountId)) return;
+  const current = loadWalletUnsynced(accountId);
+  if (!current) return;
+  if (!included || walletUnsyncedIsEmpty(included)) {
+    saveWalletUnsynced(accountId, current);
+    return;
+  }
+  const dropMatching = <T>(
+    rows: T[],
+    saved: T[],
+    identity: (row: T) => string,
+  ): T[] => {
+    const savedByKey = new Map(saved.map((row) => [identity(row), row]));
+    return rows.filter((row) => {
+      const previous = savedByKey.get(identity(row));
+      if (!previous) return true;
+      return !sameWalletRow(previous, row);
+    });
+  };
+  const next: WalletUnsyncedDelta = {
+    plans: dropMatching(current.plans, included.plans, planIdentity),
+    planRemovals: current.planRemovals.filter((key) => !included.planRemovals.includes(key)),
+    doctors: dropMatching(current.doctors, included.doctors, (row) => row.npi),
+    doctorRemovals: current.doctorRemovals.filter((key) => !included.doctorRemovals.includes(key)),
+    drugs: dropMatching(current.drugs, included.drugs, (row) => row.rxcui),
+    drugRemovals: current.drugRemovals.filter((key) => !included.drugRemovals.includes(key)),
+    notesTouched: Boolean(
+      current.notesTouched &&
+        (!included.notesTouched || current.notes !== included.notes),
+    ),
+    notes:
+      current.notesTouched && (!included.notesTouched || current.notes !== included.notes)
+        ? current.notes
+        : undefined,
+    preferencesTouched: Boolean(
+      current.preferencesTouched &&
+        (!included.preferencesTouched ||
+          JSON.stringify(current.preferences || {}) !== JSON.stringify(included.preferences || {})),
+    ),
+    preferences:
+      current.preferencesTouched &&
+      (!included.preferencesTouched ||
+        JSON.stringify(current.preferences || {}) !== JSON.stringify(included.preferences || {}))
+        ? current.preferences
+        : undefined,
+  };
+  saveWalletUnsynced(accountId, next);
 }
 
 export function walletUnsyncedIsEmpty(delta: WalletUnsyncedDelta | null | undefined): boolean {
@@ -401,10 +464,10 @@ export function saveResearchWallet(
       owner,
     });
     const accountId = isOpaqueAccountId(owner) ? owner : activeAccountPartition();
+    if (isOpaqueAccountId(accountId)) next = refillWalletFromOverflow(accountId, next);
     if (isOpaqueAccountId(accountId) && !opts?.skipUnsynced) {
       recordWalletUnsyncedDiff(accountId, prev, next);
     }
-    if (isOpaqueAccountId(accountId)) next = refillWalletFromOverflow(accountId, next);
     writePartitionedItem(RESEARCH_WALLET_KEY, JSON.stringify(next));
     dispatchChange();
     return { ok: true };
@@ -558,11 +621,26 @@ export function mergeSignedInWalletFromGuest(
     cloudPayload && typeof cloudPayload === 'object'
       ? normalizeWallet(cloudPayload)
       : null;
-  const unsynced = applyWalletUnsynced(
-    cloud ?? emptyWallet(),
-    loadWalletUnsynced(accountId),
-  );
-  const guest = collectGuestWalletForAccount(accountId);
+  const unsyncedDelta = loadWalletUnsynced(accountId);
+  const unsynced = applyWalletUnsynced(cloud ?? emptyWallet(), unsyncedDelta);
+  const guestRaw = collectGuestWalletForAccount(accountId);
+  const guest = guestRaw
+    ? {
+        ...guestRaw,
+        plans: guestRaw.plans.filter(
+          (row) => !unsyncedDelta?.planRemovals.includes(planIdentity(row)),
+        ),
+        doctors: guestRaw.doctors.filter(
+          (row) => !unsyncedDelta?.doctorRemovals.includes(row.npi),
+        ),
+        drugs: guestRaw.drugs.filter(
+          (row) => !unsyncedDelta?.drugRemovals.includes(row.rxcui),
+        ),
+        // A later typed edit is last-write. Claimed guest notes stay in overflow
+        // and append only while that edit has not happened.
+        notes: unsyncedDelta?.notesTouched ? '' : guestRaw.notes,
+      }
+    : null;
   const fitted = fitGuestWalletIntoAccount(
     unsynced,
     guest ?? emptyGuestWallet(unsynced.updatedAt),
@@ -629,26 +707,6 @@ export function guestWalletForAccountUpload(accountId: string): ResearchWallet |
   } catch {
     return null;
   }
-}
-
-function overflowWalletListCuts(
-  accountId: string | null | undefined,
-  patch: {
-    walletPlans?: WalletSavedPlan[];
-    walletDoctors?: WalletSavedDoctor[];
-    walletDrugs?: WalletSavedDrug[];
-  },
-): void {
-  if (!isOpaqueAccountId(accountId)) return;
-  const plans = (patch.walletPlans ?? []).filter(Boolean);
-  const doctors = (patch.walletDoctors ?? []).filter(Boolean);
-  const drugs = (patch.walletDrugs ?? []).filter(Boolean);
-  if (!plans.length && !doctors.length && !drugs.length) return;
-  pushAccountOverflow(accountId, {
-    walletPlans: plans,
-    walletDoctors: doctors,
-    walletDrugs: drugs,
-  });
 }
 
 export function takeFitting<T>(
@@ -817,8 +875,17 @@ export function claimImportedGuestWallet(accountId: string): void {
       { preserveUpdatedAt: true, skipUnsynced: true },
     );
     if (!saved.ok) return;
-
     const confirmed = loadResearchWallet();
+    recordWalletUnsyncedDiff(
+      accountId,
+      {
+        ...local,
+        notes: confirmed.notes,
+        notesOwner: confirmed.notesOwner,
+        preferences: confirmed.preferences,
+      },
+      confirmed,
+    );
     const confirmedPlans = new Set(confirmed.plans.map(planIdentity));
     const confirmedDocs = new Set(confirmed.doctors.map((row) => row.npi));
     const confirmedDrugs = new Set(confirmed.drugs.map((row) => row.rxcui));
@@ -847,6 +914,10 @@ export function claimImportedGuestWallet(accountId: string): void {
         walletNotes: fitted.leftover.notes || undefined,
       });
     }
+    if (notesEligible && wallet.notes) {
+      pushAccountOverflow(accountId, { walletNotes: wallet.notes });
+    }
+    stripClaimedGuestWallet(accountId);
   } catch {
     /* guest wallet stays on the device */
   }
@@ -895,6 +966,22 @@ export function stripClaimedGuestWallet(accountId: string): void {
   }
 }
 
+export function walletCannotFitPlan(
+  wallet: ResearchWallet,
+  plan: Pick<WalletSavedPlan, 'planId' | 'planYear'>,
+): boolean {
+  if (wallet.plans.some((row) => row.planId === plan.planId && row.planYear === plan.planYear)) {
+    return false;
+  }
+  return wallet.plans.length >= MAX_PLANS;
+}
+
+export function walletPlanWouldExceedCap(
+  plan: Pick<WalletSavedPlan, 'planId' | 'planYear'>,
+): boolean {
+  return walletCannotFitPlan(loadResearchWallet(), plan);
+}
+
 export function upsertWalletPlan(
   plan: Omit<WalletSavedPlan, 'id' | 'savedAt'> & { id?: string; savedAt?: string }
 ): ResearchWallet {
@@ -902,6 +989,7 @@ export function upsertWalletPlan(
   const existing = w.plans.find(
     (p) => p.planId === plan.planId && p.planYear === plan.planYear
   );
+  if (!existing && w.plans.length >= MAX_PLANS) return w;
   const row: WalletSavedPlan = {
     id: plan.id || existing?.id || newId(),
     planId: plan.planId,
@@ -921,9 +1009,7 @@ export function upsertWalletPlan(
   const rest = w.plans.filter(
     (p) => !(p.planId === row.planId && p.planYear === row.planYear)
   );
-  const all = [row, ...rest];
-  overflowWalletListCuts(w.owner ?? activeAccountPartition(), { walletPlans: all.slice(MAX_PLANS) });
-  const next = { ...w, plans: all.slice(0, MAX_PLANS) };
+  const next = { ...w, plans: [row, ...rest].slice(0, MAX_PLANS) };
   saveResearchWallet(next);
   return next;
 }
@@ -951,10 +1037,9 @@ export function upsertWalletDoctor(
     owner: existing ? existing.owner : (doc.owner ?? ownerForNewPlan()),
   };
   if (row.npi.length !== 10) return w;
+  if (!existing && w.doctors.length >= MAX_DOCTORS) return w;
   const rest = w.doctors.filter((d) => d.npi !== row.npi);
-  const all = [row, ...rest];
-  overflowWalletListCuts(w.owner ?? activeAccountPartition(), { walletDoctors: all.slice(MAX_DOCTORS) });
-  const next = { ...w, doctors: all.slice(0, MAX_DOCTORS) };
+  const next = { ...w, doctors: [row, ...rest].slice(0, MAX_DOCTORS) };
   saveResearchWallet(next);
   return next;
 }
@@ -981,10 +1066,9 @@ export function upsertWalletDrug(
     owner: existing ? existing.owner : (drug.owner ?? ownerForNewPlan()),
   };
   if (!row.rxcui) return w;
+  if (!existing && w.drugs.length >= MAX_DRUGS) return w;
   const rest = w.drugs.filter((d) => d.rxcui !== row.rxcui);
-  const all = [row, ...rest];
-  overflowWalletListCuts(w.owner ?? activeAccountPartition(), { walletDrugs: all.slice(MAX_DRUGS) });
-  const next = { ...w, drugs: all.slice(0, MAX_DRUGS) };
+  const next = { ...w, drugs: [row, ...rest].slice(0, MAX_DRUGS) };
   saveResearchWallet(next);
   return next;
 }

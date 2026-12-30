@@ -118,6 +118,7 @@ function normalizeState(raw: unknown): MyInsuranceState | null {
       updatedAt: p.updatedAt || p.createdAt || nowIso(),
       savedProviderIds: Array.isArray(p.savedProviderIds) ? p.savedProviderIds : [],
       toolSnapshots: Array.isArray(p.toolSnapshots) ? p.toolSnapshots : [],
+      owner: typeof p.owner === 'string' ? p.owner : undefined,
     }))
     .slice(0, MAX_PLANS);
 
@@ -547,6 +548,7 @@ export function createPlan(input: {
     updatedAt: ts,
     savedProviderIds: [],
     toolSnapshots: [],
+    owner: ownerForNewPlan(),
   };
   state.plans = [plan, ...state.plans].slice(0, MAX_PLANS);
   if (input.makeActive !== false) {
@@ -945,7 +947,11 @@ export const ensureActivePlan = (input: {
 } = {}): CoveragePlan => {
   const existing = getActivePlan();
   if (existing) {
-    if (input.label || input.protectFocus || input.location || typeof input.notes === 'string') {
+    const hasDetailsUpdate =
+      Boolean(input.protectFocus) ||
+      Boolean(input.location) ||
+      typeof input.notes === 'string';
+    if (hasDetailsUpdate) {
       return upsertPlan({
         id: existing.id,
         label: input.label ?? existing.label,
@@ -1113,29 +1119,38 @@ export function planHasGuestDetails(plan: CoveragePlan): boolean {
   return hasLabel || hasFocus || hasLocation || hasNotes;
 }
 
-function copyGuestPlanDetailsIntoAccount(
+function copyGuestPlansIntoAccount(
   accountState: MyInsuranceState,
   guestPlans: CoveragePlan[],
+  accountId: string,
 ): MyInsuranceState {
-  const source = guestPlans.find(planHasGuestDetails);
-  if (!source) return accountState;
-  const target =
-    accountState.plans.find((plan) => plan.id === accountState.activePlanId) ??
-    accountState.plans[0];
-  if (!target) return accountState;
-  const nextPlan: CoveragePlan = {
-    ...target,
-    label:
-      (!target.label || target.label === 'My coverage research') && source.label
-        ? source.label
-        : target.label,
-    protectFocus: target.protectFocus.length > 0 ? target.protectFocus : source.protectFocus,
-    location: target.location ?? source.location,
-    notes: target.notes || source.notes,
-  };
+  const sources = guestPlans.filter(planHasGuestDetails);
+  if (sources.length === 0) return accountState;
+  let plans = [...accountState.plans];
+  let activePlanId = accountState.activePlanId;
+  const ts = nowIso();
+  for (const source of sources) {
+    if (plans.length >= MAX_PLANS) break;
+    const next: CoveragePlan = {
+      id: newId(),
+      label: source.label,
+      protectFocus: source.protectFocus,
+      location: source.location,
+      notes: source.notes,
+      status: 'active',
+      createdAt: source.createdAt || ts,
+      updatedAt: ts,
+      savedProviderIds: [],
+      toolSnapshots: [],
+      owner: accountId,
+    };
+    plans = [next, ...plans];
+    if (!activePlanId) activePlanId = next.id;
+  }
   return {
     ...accountState,
-    plans: accountState.plans.map((plan) => (plan.id === nextPlan.id ? nextPlan : plan)),
+    plans: plans.slice(0, MAX_PLANS),
+    activePlanId,
   };
 }
 
@@ -1173,27 +1188,29 @@ export function claimImportedGuestStore(accountId: string): void {
       { owner: parsed.owner },
       accountId,
     );
-    const guestPlansWithDetails = parsed.plans.filter(planHasGuestDetails);
+    const guestPlansEligible = parsed.plans.filter(
+      (plan) =>
+        planHasGuestDetails(plan) &&
+        (guestRowEligibleForAccountUpload({ owner: plan.owner }, accountId) ||
+          guestStoreEligible),
+    );
     if (
       providers.claimed.length === 0 &&
       claimedSnaps.length === 0 &&
-      !(guestStoreEligible && guestPlansWithDetails.length > 0)
+      guestPlansEligible.length === 0
     ) {
       return;
     }
 
     let accountState = loadState();
+    if (guestPlansEligible.length > 0) {
+      accountState = copyGuestPlansIntoAccount(accountState, guestPlansEligible, accountId);
+    }
     if (accountState.plans.length === 0) {
-      const source = guestStoreEligible ? guestPlansWithDetails[0] : undefined;
       createPlan({
-        label: source?.label || 'My coverage research',
-        protectFocus: source?.protectFocus,
-        location: source?.location,
-        notes: source?.notes,
+        label: 'My coverage research',
       });
       accountState = loadState();
-    } else if (guestStoreEligible && guestPlansWithDetails.length > 0) {
-      accountState = copyGuestPlanDetailsIntoAccount(accountState, guestPlansWithDetails);
     }
 
     const existingSlugs = new Set(accountState.savedProviders.map((p) => p.providerSlug));
@@ -1252,17 +1269,23 @@ export function claimImportedGuestStore(accountId: string): void {
     const remainState: MyInsuranceState = {
       ...parsed,
       savedProviders: remainProviders,
-      plans: parsed.plans.map((plan) => ({
-        ...plan,
-        toolSnapshots: (plan.toolSnapshots ?? []).filter(
-          (snap) => !guestRowEligibleForAccountUpload({ owner: snap.owner }, accountId),
-        ),
-        savedProviderIds: plan.savedProviderIds.filter((id) => remainIds.has(id)),
-      })),
+      plans: parsed.plans
+        .filter((plan) => {
+          const claimed =
+            guestRowEligibleForAccountUpload({ owner: plan.owner }, accountId) ||
+            (guestStoreEligible && planHasGuestDetails(plan));
+          return !claimed;
+        })
+        .map((plan) => ({
+          ...plan,
+          toolSnapshots: (plan.toolSnapshots ?? []).filter(
+            (snap) => !guestRowEligibleForAccountUpload({ owner: snap.owner }, accountId),
+          ),
+          savedProviderIds: plan.savedProviderIds.filter((id) => remainIds.has(id)),
+        })),
       owner: parsed.owner === 'guest' ? undefined : parsed.owner,
     };
-    const remainHasUnlabelledDetails =
-      !guestStoreEligible && remainState.plans.some(planHasGuestDetails);
+    const remainHasUnlabelledDetails = remainState.plans.some(planHasGuestDetails);
     const remainEmpty =
       remainState.savedProviders.length === 0 &&
       remainState.plans.every((plan) => (plan.toolSnapshots ?? []).length === 0) &&

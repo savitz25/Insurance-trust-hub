@@ -54,6 +54,8 @@ export type CoveragePlan = {
   savedProviderIds: string[];
   /** Phase C tool saves (default []) */
   toolSnapshots?: ToolSnapshot[];
+  /** Opaque account id or `guest`. Omitted on older unlabelled device rows. */
+  owner?: string;
 };
 
 /** Agency/agent shortlist item — research only, not a lead. */

@@ -14,6 +14,7 @@ import {
   stashPostLoginRedirect,
 } from '@/lib/my-insurance/guest-storage';
 import { saveLocalAccountDrugBasket } from '@/lib/my-insurance/drug-basket-local';
+import { clearDrugBasketPrefetch } from '@/lib/my-insurance/drug-basket-prefetch';
 import type { DrugBasketItemInput } from '@/lib/my-insurance/types';
 import { DRUG_BASKET_PATH, MY_INSURANCE_PATH } from '@/lib/my-insurance/constants';
 import { toast } from 'sonner';
@@ -65,6 +66,7 @@ export function SaveDrugBasketButton({
         updatedAt: new Date().toISOString(),
         basketId: res.basketId,
       });
+      clearDrugBasketPrefetch(mi.user.id);
     }
 
     setSavedKey(snapshotKey);

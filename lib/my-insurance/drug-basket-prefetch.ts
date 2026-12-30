@@ -12,8 +12,12 @@ export function prefetchSignedInDrugBasket(accountId: string): Promise<BasketRes
 }
 
 export function takeDrugBasketPrefetch(accountId: string): Promise<BasketResult> {
-  if (inflight?.accountId === accountId) return inflight.promise;
-  return prefetchSignedInDrugBasket(accountId);
+  const promise =
+    inflight?.accountId === accountId
+      ? inflight.promise
+      : prefetchSignedInDrugBasket(accountId);
+  inflight = null;
+  return promise;
 }
 
 export function clearDrugBasketPrefetch(accountId?: string | null): void {
