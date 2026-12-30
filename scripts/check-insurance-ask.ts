@@ -5,6 +5,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { interpretInsuranceAskQuery } from '../lib/insurance-ask/interpret';
 import { detectRequestedConsumerProducts } from '../lib/insurance-ask/product-intent';
+import { recoveryFor } from '../lib/insurance-ask/recovery';
 import {
   INSURANCE_ASK_CAPABILITY,
   INSURANCE_ASK_CONTRACT,
@@ -58,6 +59,36 @@ assert(nameOnly.query.mode === 'fail_closed', 'name-only identity does not overc
 
 const findName = q('Find Acme Insurance Brokers');
 assert(findName.query.mode === 'entity' && findName.query.intent === 'NAME_IDENTITY' && findName.query.coverageState === 'PARTIAL', 'explicit firm name produces candidates, not exact identity');
+
+const peninsula = q('florida peninsula');
+assert(peninsula.query.mode === 'entity' && peninsula.query.intent === 'NAME_IDENTITY', 'florida peninsula is a name lookup, not geography fail-closed');
+assert(peninsula.query.nameQuery === 'florida peninsula', 'florida peninsula keeps the full brand as nameQuery');
+assert(peninsula.query.coverageState !== 'UNSUPPORTED', 'florida peninsula is not UNSUPPORTED');
+assert(peninsula.query.mode !== 'fail_closed', 'florida peninsula does not fail closed');
+
+const floridaBlue = q('florida blue');
+assert(floridaBlue.query.mode === 'entity' && floridaBlue.query.intent === 'NAME_IDENTITY', 'florida blue is a name lookup');
+assert(floridaBlue.query.nameQuery === 'florida blue', 'florida blue keeps the full brand as nameQuery');
+assert(floridaBlue.query.coverageState !== 'UNSUPPORTED', 'florida blue is not UNSUPPORTED');
+assert(floridaBlue.query.mode !== 'fail_closed', 'florida blue does not fail closed');
+
+const justFlorida = q('florida');
+assert(justFlorida.query.intent !== 'NAME_IDENTITY', 'bare florida stays geography, not a brand name');
+
+const flCompany = q('florida insurance company');
+assert(flCompany.query.intent !== 'NAME_IDENTITY', 'florida insurance company stays class+geo discovery');
+
+const clarificationRecovery = recoveryFor({
+  mode: 'fail_closed',
+  page: 1,
+  refinement: 'class',
+  terminalState: 'NEEDS_CLARIFICATION',
+  jurisdiction: { state: 'FL', meaning: 'credential_jurisdiction' },
+});
+assert(clarificationRecovery.some((a) => a.destination === '/insurers'), 'clarification recovery includes /insurers');
+assert(clarificationRecovery.some((a) => a.destination === '/florida'), 'clarification recovery includes matched state');
+assert(clarificationRecovery.some((a) => a.destination === '/directory'), 'clarification recovery includes /directory');
+assert(clarificationRecovery.some((a) => /naic\.org/i.test(a.destination)), 'clarification recovery includes NAIC');
 
 // AGENCY + LOA
 const loa = q('Show Florida-credentialed agencies with Property and Casualty authority.');

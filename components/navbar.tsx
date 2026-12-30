@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Bookmark, ChevronDown, LogOut, Menu, X } from 'lucide-react';
+import { Bookmark, ChevronDown, LogOut, Menu, Shield, X } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
 import { SwitchHubMenu } from '@/components/switch-hub-menu';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
@@ -178,6 +178,13 @@ export function Navbar() {
           >
             <Bookmark className="h-4 w-4 shrink-0" aria-hidden />
             My TrustHub
+          </Link>
+          <Link
+            prefetch={false}
+            href="/my-insurance"
+            className="th-btn-secondary shrink-0 whitespace-nowrap"
+          >
+            My Insurance
             {showBadge ? (
               <span className="rounded-full bg-[#1E3A8A] px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums">
                 {accountBadge > 99 ? '99+' : accountBadge}
@@ -193,8 +200,17 @@ export function Navbar() {
             className="th-btn-icon"
             aria-label="My TrustHub"
           >
+            <Bookmark className="h-5 w-5" aria-hidden />
+          </Link>
+          <Link
+            prefetch={false}
+            href="/my-insurance"
+            className="th-btn-icon"
+            aria-label="My Insurance"
+            title="My Insurance"
+          >
             <span className="relative">
-              <Bookmark className="h-5 w-5" aria-hidden />
+              <Shield className="h-5 w-5" aria-hidden />
               {showBadge ? (
                 <span className="absolute -right-2 -top-1 rounded-full bg-[#1E3A8A] px-1 text-[9px] font-semibold leading-none text-white tabular-nums">
                   {accountBadge > 99 ? '99+' : accountBadge}
@@ -249,14 +265,14 @@ export function Navbar() {
               </Link>
               <Link href="https://www.asktrusthub.com/my/sign-in" className="th-drawer-link" onClick={() => setOpen(false)}>
                 My TrustHub
+              </Link>
+              <Link href="/my-insurance" className="th-drawer-link" onClick={() => setOpen(false)}>
+                My Insurance
                 {showBadge ? (
                   <span className="ml-2 rounded-full bg-[#1E3A8A] px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums">
                     {accountBadge > 99 ? '99+' : accountBadge}
                   </span>
                 ) : null}
-              </Link>
-              <Link href="/my-insurance" className="th-drawer-link" onClick={() => setOpen(false)}>
-                My Insurance workspace
               </Link>
               {signedIn ? (
                 <button type="button" className="th-drawer-link w-full text-left" onClick={() => void handleSignOut()}>

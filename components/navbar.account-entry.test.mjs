@@ -16,7 +16,16 @@ test('header consumer-account controls reach Ask sign-in once per surface', () =
   assert.match(navbar, /className="th-header-mobile-actions"[\s\S]*href="https:\/\/www\.asktrusthub\.com\/my\/sign-in"/);
   assert.match(navbar, /href="https:\/\/www\.asktrusthub\.com\/my\/sign-in" className="th-drawer-link" onClick=\{\(\) => setOpen\(false\)\}/);
   assert.match(navbar, /href="\/my-insurance"/);
-  assert.match(navbar, /My Insurance workspace/);
+  assert.match(navbar, /My Insurance/);
+  assert.equal(navbar.includes('My Insurance workspace'), false);
+  assert.match(
+    navbar,
+    /className="th-header-actions"[\s\S]*href="\/my-insurance"[\s\S]*<SwitchHubMenu/,
+  );
+  assert.match(
+    navbar,
+    /href="\/my-insurance"[\s\S]*className="th-btn-secondary shrink-0 whitespace-nowrap"[\s\S]*My Insurance[\s\S]*accountBadge/,
+  );
 });
 
 test('onward account link reaches Ask sign-in and keeps the device-only explanation', () => {

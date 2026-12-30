@@ -278,6 +278,38 @@ async function main() {
     assert.equal(w.calls.filter((call) => call.table === 'contact_observations').length, 0);
   });
 
+  await check('broad agency list attaches certified /providers/ links and leaves unbridged cards unlinked', async () => {
+    const w = world();
+    const harborEntity = w.tables.national_entities!.find((row) => row.id === harbor);
+    assert.ok(harborEntity);
+    harborEntity!.license_credentials = [{ ...cred(harbor, 'FL', 'active', 'AGENCY LICENSE', HARBOR_LICENSE), entity_kind: 'agency' }];
+    harborEntity!.entity_kind = 'agency';
+    const westEntity = w.tables.national_entities!.find((row) => row.id === west);
+    if (westEntity) westEntity.license_credentials = [{ ...cred(west, 'FL', 'active', 'AGENCY LICENSE', 'MA-WEST'), entity_kind: 'agency' }];
+    const result = await ask(w, { q: 'Show insurance agencies credentialed in Florida.' });
+    const found = cardBy(result, harbor);
+    assert.ok(found, 'harbor is in the FL agency list');
+    assert.equal(found!.href, `/providers/${HARBOR_SLUG}`);
+    assert.equal(found!.publicationNote, null);
+    const unlinked = cardBy(result, west);
+    if (unlinked) {
+      assert.equal(unlinked.href, null);
+      assert.match(unlinked.publicationNote ?? '', /not currently published/);
+    }
+    assert.ok(result.results.every((row) => !row.href || /^\/providers\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.href)));
+    assert.ok(result.results.every((row) => row.href !== `/providers/${HARBOR_NPN}` && row.href !== `/providers/${HARBOR_LICENSE.toLowerCase()}`));
+    const html = renderToStaticMarkup(createElement(AskInsuranceResultView, { result }));
+    assert.match(html, new RegExp(`href="/providers/${HARBOR_SLUG}"`));
+    assert.match(html, /data-specialist-event="profile_open"/);
+    assert.match(html, /data-card-control/);
+    assert.match(html, /No public profile available|Harbor Estate Planning/);
+    assert.ok(html.indexOf('Harbor Estate Planning LLC') < html.indexOf('We interpreted your question as'));
+    const bridgeCalls = w.calls.filter((call) => call.table === 'provider_entity_bridges');
+    assert.ok(bridgeCalls.length >= 1);
+    assert.ok(bridgeCalls.every((call) => call.filters.some(([op, key, value]) => op === 'eq' && key === 'confidence' && value === 'CONFIRMED')));
+    assert.ok(bridgeCalls.every((call) => call.filters.some(([op, key, value]) => op === 'eq' && key === 'match_method' && value === 'exact_npn')));
+  });
+
   await check('agency, insurer, and producer stay different identities', async () => {
     const w = world();
     const agencies = await ask(w, { q: 'Find Harbor Estate Planning' });

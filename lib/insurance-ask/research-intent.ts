@@ -461,9 +461,18 @@ export function interpretIdentityAndLocal(
   // already uses (lookupNameCandidates in execute.ts), which checks both the agency graph and the
   // published Wave-1 legal-insurer names. A query that is any kind of question, command, or
   // recognized category/product/location phrase is excluded and never reaches this branch.
+  //
+  // INS-UX-NAV-SEARCH-001: a single recognized state/geography token may still be part of a
+  // distinctive brand ("florida peninsula", "florida blue"). Strip known place text; if at least
+  // one non-generic token remains, keep the FULL query as nameQuery. Pure geography ("florida")
+  // and class+geo discovery ("florida insurance company") stay on the geography/class path.
+  const distinctiveAfterGeography = distinctiveNameTokens(stripKnownPlaceText(q));
+  const geographyAllowsName =
+    states.length === 0 ||
+    (states.length === 1 && distinctiveAfterGeography.length >= 1);
   if (
     !cls &&
-    states.length === 0 &&
+    geographyAllowsName &&
     !/[?]/.test(q) &&
     q.split(/\s+/).filter(Boolean).length <= 6 &&
     !/\b(?:how|what|where|when|why|which|who|is|are|does|do|can|should|will|would|show|find|open|browse|research|check|named)\b/i.test(

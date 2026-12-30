@@ -159,6 +159,14 @@ check('a profile card is interactive and an unlinked card is not', () => {
   assert.doesNotMatch(plain!, /cursor-pointer|hover:shadow-md|hover:border|hover:bg-/);
   const profileHtml = html.slice(html.indexOf('<article'), html.indexOf('<article', html.indexOf('<article') + 1));
   const plainHtml = html.slice(html.indexOf('<article', html.indexOf('<article') + 1));
+  assert.match(profileHtml, /data-specialist-event="profile_open"/);
+  assert.match(profileHtml, /data-card-control/);
+  assert.match(profileHtml, /pointer-events-auto/);
+  assert.match(profileHtml, new RegExp(`href="/providers/1st-american-estate-planning-llc"[^>]*>\\s*1ST AMERICAN ESTATE PLANNING, LLC`));
+  assert.match(profileHtml, /SaveProviderButtonLazy|min-w-\[4\.5rem\]|>Save</);
+  assert.match(plainHtml, /No public profile available/);
+  assert.doesNotMatch(plainHtml, /defaultStatus="shortlisted"/);
+  assert.ok(html.indexOf('1ST AMERICAN ESTATE PLANNING, LLC') < html.indexOf('We interpreted your question as'));
   assert.ok(profileHtml.indexOf('1ST AMERICAN ESTATE PLANNING, LLC') < profileHtml.indexOf('>Agency<'));
   assert.ok(profileHtml.indexOf('>Agency<') < profileHtml.indexOf('Clearwater, FL'));
   assert.ok(profileHtml.indexOf('Clearwater, FL') < profileHtml.indexOf('10678673'));
@@ -296,6 +304,10 @@ check('the card shell keeps the scroll guard and does not shift layout', () => {
   assert.match(view, /Why this matched/);
   assert.match(view, /Trace this result/);
   assert.match(view, /How we matched this result/);
+  assert.match(view, /SaveProviderButtonLazy/);
+  assert.match(view, /defaultStatus="shortlisted"/);
+  assert.match(view, /No public profile available/);
+  assert.match(view, /data-specialist-event="profile_open"/);
   assert.doesNotMatch(view, /font-semibold text-sky-800">Trace this result/);
 });
 

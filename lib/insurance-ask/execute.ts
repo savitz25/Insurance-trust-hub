@@ -207,10 +207,14 @@ function whyAgency(row: EntityRow, cred: CredEmbed | undefined, loas: string[]):
 export async function executeInsuranceAsk(raw: string, page = 1, pageSize = INSURANCE_ASK_PAGE_SIZE, options: InsuranceRequestOptions = {}): Promise<InsuranceAskResult> {
   if(!Number.isInteger(pageSize)||pageSize<1||pageSize>50)return {...emptyBase(invalidResearch(raw,'Page size must be an integer from 1 to 50.'),Date.now()),terminalState:'INVALID_INPUT'};
   const result = await executeInsurancePlan(planInsuranceRequest(raw, page, options), pageSize);
+  await attachVerifiedProviderHrefs(result);
   const q = result.parsed.query;
   result.recoveryActions = recoveryFor(q);
   if(q.identifier && new Set(result.results.map(r=>r.entityId)).size>1 && !q.selectedEntity){result.candidateSelection=true;result.terminalState='NEEDS_CLARIFICATION';for(const row of result.results)row.selectionHref=insuranceAskHref({q:raw,options:q.requestOptions,selected:row.entityId});}
   result.terminalState ??= q.terminalState ?? (q.mode === 'fail_closed' ? q.refinement ? 'NEEDS_CLARIFICATION' : 'CAPABILITY_LIMITATION' : q.mode === 'directory' ? 'DIRECTORY_HANDOFF' : q.mode === 'definition' ? 'EXPLANATION' : result.results.length || result.counts.length ? 'RESULTS' : 'NO_MATCH');
+  if (result.terminalState === 'NEEDS_CLARIFICATION' && result.coverageState === 'UNSUPPORTED' && !q.coverageState) {
+    result.coverageState = 'PARTIAL';
+  }
   if (q.mode === 'directory') { result.provenance.sourceFamily = 'Separate public directory'; result.provenance.grain = 'Directory handoff; no regulatory identities retrieved'; result.provenance.geographyMeaning = `Selected ZIP ${q.directoryZip}; recorded directory address, not service territory`; }
   // TH-DISCOVERY-PARITY-001B: a requested consumer product (homeowners/auto/flood/...) is never an
   // official LOA in this extract (see product-intent.ts). Rather than hide the result set (the old
@@ -639,6 +643,29 @@ async function broadenUnsupportedClassToAgencies(
   sameClassAsWave1 = false,
 ): Promise<InsuranceAskResult> {
   if (state) {
+    // INS-UX-NAV-SEARCH-001: insurer-broadening page 1 prefers published Wave-1 /insurers/
+    // profiles (and published directory agencies) over unlinked alphabetical graph rows.
+    if (sameClassAsWave1 && (parsed.query.page ?? 1) === 1) {
+      const national = wave1NationalFallback(parsed, started, reason, originalClassNoun, state, sameClassAsWave1);
+      const directory = await broadenAgencyToPublicDirectory(parsed, started, state, parsed.query.requestedCity);
+      const pageSize = parsed.query.pageSize ?? INSURANCE_ASK_PAGE_SIZE;
+      const combined = [...(national?.results ?? []), ...(directory?.results ?? [])].slice(0, pageSize);
+      if (combined.length) {
+        const base = national ?? directory!;
+        base.results = combined;
+        base.limitations = [reason, ...base.limitations.filter((item, index, all) => all.indexOf(item) === index)];
+        base.parsed = withLoaMismatchDisclosure(parsed, parsed.query.linesOfAuthority);
+        base.coverageState = 'PARTIAL';
+        base.pagination = {
+          ...base.pagination,
+          page: 1,
+          pageSize,
+          total: Math.max(national?.pagination.total ?? 0, directory?.pagination.total ?? combined.length, combined.length),
+          hasMore: (national?.pagination.hasMore ?? false) || (directory?.pagination.hasMore ?? false) || combined.length >= pageSize,
+        };
+        return base;
+      }
+    }
     const broaderParsed: ParsedInsuranceAsk = { ...parsed, query: { ...parsed.query, entityClass: 'agency', nameQuery: undefined, mode: 'entity' } };
     const broader = await listAgencies(broaderParsed, started, false);
     if (broader.results.length === 0) {
@@ -960,6 +987,11 @@ async function listAgencies(
   const official = Boolean(q.loaAsOfficialObservation && state && state !== 'FL' && q.linesOfAuthority?.length);
   if (official) return listAgenciesOfficialLoa(parsed, started);
 
+  if (!q.nameQuery) {
+    const published = await listPublishedDirectoryAgencies(parsed, started, state);
+    if (published) return published;
+  }
+
   const page = q.page;
   const pageSize = q.pageSize ?? INSURANCE_ASK_PAGE_SIZE;
   const from = (page - 1) * pageSize;
@@ -1025,6 +1057,68 @@ async function listAgencies(
     }
   }
   return result;
+}
+
+/**
+ * INS-UX-NAV-SEARCH-001: page-1 (and later pages) of a broad state discovery prefer published
+ * /providers/<slug> directory listings over unlinked alphabetical national_entities rows.
+ * Returns undefined when the directory has nothing so listAgencies can fall through to the graph.
+ */
+async function listPublishedDirectoryAgencies(
+  parsed: ParsedInsuranceAsk,
+  started: number,
+  state: string | undefined,
+): Promise<InsuranceAskResult | undefined> {
+  if (!state) return undefined;
+  try {
+    const { getProviders } = await import('@/lib/providers/queries');
+    const pageSize = parsed.query.pageSize ?? INSURANCE_ASK_PAGE_SIZE;
+    const page = parsed.query.page;
+    const offset = (page - 1) * pageSize;
+    const city = parsed.query.requestedCity;
+    const byCity = city
+      ? await getProviders({ city: city.toUpperCase(), limit: pageSize, offset })
+      : { providers: [], total: 0 };
+    const usedCity = byCity.providers.length > 0;
+    const chosen = usedCity ? byCity : await getProviders({ state, limit: pageSize, offset });
+    if (!chosen.providers.length) return undefined;
+    const place = usedCity && city ? `${city}, ${state}` : state;
+    const results: AskCard[] = chosen.providers.map((p) => ({
+      entityId: p.id,
+      entityClass: 'agency',
+      displayName: p.name,
+      npn: null,
+      naicCode: null,
+      credentialJurisdiction: p.license_state ?? p.state ?? null,
+      credentialStatus: null,
+      licenseNumber: p.license_number ?? null,
+      licenseClass: null,
+      loas: Array.isArray(p.insurance_types) ? p.insurance_types.map(String) : [],
+      sourceDataset: 'ins-directory-providers',
+      sourceObservedAt: p.license_checked_at ?? null,
+      href: `/providers/${p.slug}`,
+      publicationNote: 'PUBLIC_PROFILE',
+      whyMatched: `Published public-directory listing for ${place}. A recorded address is not a confirmed service area, license, or line of authority.`,
+    }));
+    const result = finish(
+      parsed,
+      results,
+      chosen.total,
+      started,
+      `Published verified agency directory for ${place} (preferred over unlinked graph identities)`,
+    );
+    result.provenance.sourceFamily = 'InsuranceTrustHub verified public agency directory';
+    result.provenance.geographyMeaning = `Recorded public-directory address in ${place}; not service territory`;
+    result.limitations = [
+      `These results are published public-directory listings with verified /providers/ profiles, not the full alphabetical credential graph. A recorded address is not a confirmed service area.`,
+      ...result.limitations,
+    ];
+    result.coverageState = 'PARTIAL';
+    result.entityClass = 'agency';
+    return result;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -1216,7 +1310,11 @@ function emptyBase(parsed: ParsedInsuranceAsk, started: number): InsuranceAskRes
     },
     limitations: LIMITATIONS,
     elapsedMs: Date.now() - started,
-    coverageState: parsed.query.coverageState ?? (parsed.query.mode === 'fail_closed' ? 'UNSUPPORTED' : 'KNOWN'),
+    coverageState: parsed.query.coverageState ?? (
+      parsed.query.terminalState === 'NEEDS_CLARIFICATION' || parsed.query.refinement
+        ? 'PARTIAL'
+        : parsed.query.mode === 'fail_closed' ? 'UNSUPPORTED' : 'KNOWN'
+    ),
   };
 }
 
@@ -1401,6 +1499,46 @@ async function readPublicContacts(entityIds: string[]): Promise<ContactRow[]> {
     .eq('public_eligible', true)
     .limit(entityIds.length * PUBLIC_CONTACTS_PER_ENTITY);
   return ((data ?? []) as ContactRow[]).filter((row) => row.public_eligible === true);
+}
+
+/**
+ * INS-UX-NAV-SEARCH-001: attach verified /providers/<slug> links to unlinked agency cards.
+ * Uses only CONFIRMED exact_npn provider_entity_bridges. Never synthesizes slugs.
+ * Skips directory cards, cards that already have a href, and name-search cards that
+ * already ran projectAgencyCards (matchEvidence).
+ */
+async function attachVerifiedProviderHrefs(result: InsuranceAskResult): Promise<void> {
+  const cards = result.results.filter(
+    (card) =>
+      card.entityClass === 'agency' &&
+      card.href == null &&
+      card.sourceDataset !== 'ins-directory-providers' &&
+      !card.matchEvidence &&
+      Boolean(card.entityId),
+  );
+  if (!cards.length) return;
+  try {
+    const entityIds = [...new Set(cards.map((card) => card.entityId))];
+    const bridges = await readCertifiedBridges(entityIds);
+    const providerIds = [...new Set(bridges.map((row) => row.provider_id))];
+    if (!providerIds.length) return;
+    const providers = await readProviderSlugs(providerIds);
+    for (const card of cards) {
+      const projected = projectCertifiedAgency({
+        entityId: card.entityId,
+        bridges,
+        providers,
+        credentials: [],
+        contacts: [],
+      });
+      if (projected?.href) {
+        card.href = projected.href;
+        card.publicationNote = null;
+      }
+    }
+  } catch {
+    // A projection miss leaves cards unlinked; never invent a slug.
+  }
 }
 
 /**
