@@ -890,11 +890,13 @@ async function main() {
       {
         id: "outside",
         contact: { address: { zip: "33442" } },
+        address_zip: "33442",
         states_licensed: ["FL"],
       },
       {
         id: "inside",
         contact: { address: { zip: "33441" } },
+        address_zip: "33441",
         states_licensed: ["TX"],
       },
     ];
@@ -902,7 +904,7 @@ async function main() {
     const r = await applyDirectoryZipScope(query, "33441").limit(1);
     assert.equal((r.data?.[0] as { id: string })?.id, "inside");
     assert.ok(
-      f.calls[0]?.filters.some((x) => x[1] === "contact->address->>zip"),
+      f.calls[0]?.filters.some((x) => x[1] === "address_zip"),
     );
     assert.throws(() => applyDirectoryZipScope(query, "334%"));
   });

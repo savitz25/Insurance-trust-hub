@@ -6,5 +6,5 @@ import type { FlLaunchCounty } from '@/lib/dfs/launch-counties';
  * is the statement that hits SQLSTATE 57014.
  */
 export function providerApiCountyFilter(county: Pick<FlLaunchCounty, 'id'>): string {
-  return `contact->>launch_county_id.eq.${county.id}`;
+  return `launch_county_id.eq.${county.id}`;
 }
