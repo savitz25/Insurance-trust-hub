@@ -1,4 +1,5 @@
 import { GUEST_SAVED_PROVIDERS_KEY } from '@/lib/my-insurance/constants';
+import { pushAccountOverflow } from '@/lib/my-insurance/account-overflow';
 import {
   isOpaqueAccountId,
   readGuestItem,
@@ -45,14 +46,9 @@ function claimImportedGuestShortlist(accountId: string): void {
   writePartitionedItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify([...bySlug.values()]));
 
   const confirmed = new Set(getGuestSavedProviders().map((row) => row.providerSlug));
-  const remain = guest
-    .filter((row) => {
-      if (!guestRowEligibleForAccountUpload(row, accountId)) return true;
-      return !confirmed.has(row.providerSlug);
-    })
-    .map((row) =>
-      guestRowEligibleForAccountUpload(row, accountId) ? { ...row, owner: accountId } : row,
-    );
+  const leftover = claimed.filter((row) => !confirmed.has(row.providerSlug));
+  if (leftover.length > 0) pushAccountOverflow(accountId, { shortlist: leftover });
+  const remain = guest.filter((row) => !guestRowEligibleForAccountUpload(row, accountId));
   if (remain.length === 0) removeGuestItem(GUEST_SAVED_PROVIDERS_KEY);
   else writeGuestItem(GUEST_SAVED_PROVIDERS_KEY, JSON.stringify(remain));
 }

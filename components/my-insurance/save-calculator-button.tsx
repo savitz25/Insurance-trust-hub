@@ -146,6 +146,13 @@ export function SaveCalculatorButton({
           });
           return;
         }
+        if (typeof localStorage !== 'undefined') {
+          const { markImportAttemptCompleted } = await import('@/lib/my-insurance/guest-import-plan');
+          markImportAttemptCompleted(
+            localStorage,
+            `${bound.accountId}:calc:${calculatorId}::${title}`,
+          );
+        }
         setSavedKey(snapshotKey);
         onSaved?.();
         toast.success('Saved to Insurance HQ', {

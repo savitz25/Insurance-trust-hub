@@ -22,8 +22,12 @@ export const CLASS_G_STORAGE_KEYS = [
   'ith:prescription-basket:v1',
 ] as const;
 
-/** Control records scoped to an account. Not guest research. */
-export const ACCOUNT_CONTROL_STORAGE_KEYS = ['ith-guest-import-attempts-v1'] as const;
+/** Control records scoped to an account. Not guest research. Never live on the shared guest key. */
+export const ACCOUNT_OVERFLOW_KEY = 'ith-account-overflow-v1';
+export const ACCOUNT_CONTROL_STORAGE_KEYS = [
+  'ith-guest-import-attempts-v1',
+  ACCOUNT_OVERFLOW_KEY,
+] as const;
 
 export const ACCOUNT_SCOPED_STORAGE_KEYS = [
   ...CLASS_G_STORAGE_KEYS,
@@ -301,6 +305,40 @@ export function writeGuestItem(base: string, value: string): void {
   if (!storage) return;
   migrateClassGDeviceData(storage);
   storage.setItem(base, value);
+}
+
+/** Always `base::acct:<uuid>`, even when the tab is signed out. */
+export function readAccountScopedItem(base: string, accountId: string): string | null {
+  if (!isOpaqueAccountId(accountId)) return null;
+  const storage = browserStorage();
+  if (!storage) return null;
+  try {
+    migrateClassGDeviceData(storage);
+    return storage.getItem(storageKeyFor(base, accountId));
+  } catch {
+    return null;
+  }
+}
+
+/** Always `base::acct:<uuid>`, even when the tab is signed out. */
+export function writeAccountScopedItem(base: string, accountId: string, value: string): void {
+  if (!isOpaqueAccountId(accountId)) throw new Error('partition_rejected');
+  const storage = browserStorage();
+  if (!storage) return;
+  migrateClassGDeviceData(storage);
+  storage.setItem(storageKeyFor(base, accountId), value);
+}
+
+export function removeAccountScopedItem(base: string, accountId: string): void {
+  if (!isOpaqueAccountId(accountId)) return;
+  const storage = browserStorage();
+  if (!storage) return;
+  try {
+    migrateClassGDeviceData(storage);
+    storage.removeItem(storageKeyFor(base, accountId));
+  } catch {
+    // ignore
+  }
 }
 
 export function removeGuestItem(base: string): void {

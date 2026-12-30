@@ -18,9 +18,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { useMyInsuranceOptional } from '@/components/my-insurance/my-insurance-provider';
 import {
   clearResearchWalletLocal,
-  guestWalletForAccountUpload,
+  finalizeWalletGuestClaim,
   loadResearchWallet,
-  mergeWallets,
+  mergeSignedInWalletFromGuest,
   removeWalletDoctor,
   removeWalletDrug,
   removeWalletPlan,
@@ -43,10 +43,6 @@ import {
   cloudReadMatchesTab,
 } from '@/lib/my-insurance/account-upload';
 import { bindSignedInWriteForFlight } from '@/lib/my-insurance/account-write-bind';
-import {
-  appendGuestWalletNotes,
-  claimImportedGuestWallet,
-} from '@/lib/my-insurance/research-wallet';
 import { toast } from 'sonner';
 
 function money(n: number | null | undefined): string {
@@ -98,46 +94,27 @@ export function ResearchWalletPanel() {
           return;
         }
         if (!res.ok) return;
-        const guestWallet = started.accountId
-          ? guestWalletForAccountUpload(started.accountId)
-          : null;
         const bound = await bindSignedInWriteForFlight(started, started.accountId);
         if (cancelled || !bound.ok) return;
-        if (res.payload) {
-          const local = loadResearchWallet();
-          const withGuest = guestWallet ? mergeWallets(local, guestWallet) : local;
-          const merged = mergeWallets(withGuest, res.payload as ResearchWallet);
-          const cloudNotes = (res.payload as ResearchWallet).notes || '';
-          merged.notes = appendGuestWalletNotes(
-            appendGuestWalletNotes(cloudNotes, local.notes),
-            guestWallet?.notes || '',
-          );
-          const saved = saveResearchWallet(merged);
+        const cloud = (res.payload as ResearchWallet | null) ?? null;
+        const fitted = mergeSignedInWalletFromGuest(bound.accountId, cloud);
+        if (fitted.hadCloud || fitted.hasRows) {
+          const saved = saveResearchWallet(fitted.wallet, {
+            preserveUpdatedAt: fitted.hadCloud,
+          });
           if (!saved.ok) return;
-          await saveResearchWalletCloudAction(merged, bound.accountId);
+          const cloudSave = await saveResearchWalletCloudAction(
+            loadResearchWallet(),
+            bound.accountId,
+          );
           if (cancelled || !accountFlightApplies(started)) {
             return;
           }
-          claimImportedGuestWallet(bound.accountId);
-          setWallet(loadResearchWallet());
-          trackMarketplaceEvent('wallet_restore', { source: 'cloud_merge' });
-        } else {
-          const local = loadResearchWallet();
-          const merged = guestWallet ? mergeWallets(local, guestWallet) : local;
-          merged.notes = appendGuestWalletNotes(local.notes, guestWallet?.notes || '');
-          if (
-            merged.plans.length ||
-            merged.doctors.length ||
-            merged.drugs.length ||
-            merged.notes
-          ) {
-            const saved = saveResearchWallet(merged);
-            if (!saved.ok) return;
-            await saveResearchWalletCloudAction(merged, bound.accountId);
-            if (cancelled || !accountFlightApplies(started)) return;
-            claimImportedGuestWallet(bound.accountId);
-            setWallet(loadResearchWallet());
+          if (cloudSave.ok) {
+            finalizeWalletGuestClaim(bound.accountId, fitted.leftover);
           }
+          setWallet(loadResearchWallet());
+          if (fitted.hadCloud) trackMarketplaceEvent('wallet_restore', { source: 'cloud_merge' });
         }
       } finally {
         if (!cancelled && accountFlightApplies(started)) setSyncing(false);

@@ -6,6 +6,7 @@ import { PrescriptionDrugBasket } from '@/components/tools/prescription-drug-bas
 import { ResearchWalletPanel } from '@/components/my-insurance/research-wallet-panel';
 import { SaveProviderButton } from '@/components/my-insurance/save-provider-button';
 import { SaveResearchSessionButton } from '@/components/my-insurance/save-research-session-button';
+import { SaveCalculatorButton } from '@/components/my-insurance/save-calculator-button';
 import { Navbar } from '@/components/navbar';
 import * as W from '@/lib/my-insurance/research-wallet';
 import * as ST from '@/lib/my-insurance/storage';
@@ -31,6 +32,13 @@ globalThis.__mount = (page, initial = null) => {
     sess: (
       <SaveResearchSessionButton
         session={{ title: 'My session', source: 'profile', resumeHref: '/r' }}
+      />
+    ),
+    calc: (
+      <SaveCalculatorButton
+        calculatorId="aca_subsidy"
+        title="Calc one"
+        snapshot={{ inputs: { a: 1 }, outputs: { b: 2 }, summary: 's' }}
       />
     ),
   };

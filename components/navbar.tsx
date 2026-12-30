@@ -70,7 +70,7 @@ export function Navbar() {
       cancelled = true;
       window.removeEventListener('ith-my-insurance-store', onStore);
     };
-  }, [mi?.user]);
+  }, [mi?.user?.id]);
 
   useEffect(() => {
     if (!open) return;

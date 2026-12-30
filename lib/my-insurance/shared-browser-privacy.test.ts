@@ -7,6 +7,7 @@ import {
 import { ACCOUNT_PLAN_RELEASE_COOKIE } from './account-plan-release-cookie';
 import {
   ACTIVE_PARTITION_KEY,
+  ACCOUNT_OVERFLOW_KEY,
   CLASS_G_STORAGE_KEYS,
   HIDDEN_UNKNOWN_OWNER_KEY,
   PARTITION_MIGRATED_KEY,
@@ -18,6 +19,11 @@ import {
   writePartitionedItem,
   type DeviceStorage,
 } from './device-partition';
+import { loadAccountOverflow } from './account-overflow';
+import {
+  markImportAttemptCompleted,
+  importAttemptCompleted,
+} from './guest-import-plan';
 import { filterGuestRowsForAccountUpload } from './local-merge';
 import {
   collectLocalProvidersForMerge,
@@ -26,9 +32,13 @@ import {
 import { getBaseGuestSavedProviders, getGuestSavedProviders, saveGuestProvider } from './guest-storage';
 import {
   appendGuestWalletNotes,
+  appendGuestWalletNotesWithOverflow,
   claimImportedGuestWallet,
+  fitGuestWalletIntoAccount,
   guestWalletForAccountUpload,
   loadResearchWallet,
+  MAX_DOCTORS,
+  MAX_NOTES,
   saveResearchWallet,
   updateWalletNotes,
   updateWalletPreferences,
@@ -36,6 +46,7 @@ import {
 } from './research-wallet';
 import {
   addToolSnapshot,
+  calculatorImportFingerprint,
   guestCalculatorSnapshotsForMerge,
   loadState,
   removeSavedProvider,
@@ -706,11 +717,13 @@ test('claim writes the account copy before removing guest rows and keeps leftove
   assert.equal(accountRows.some((row: { providerSlug: string }) => row.providerSlug.startsWith('a-')), true);
   assert.equal(accountRows.length <= 50, true);
   const guestRemain = JSON.parse(localStorage.getItem('ith-my-insurance-saved-providers-v1') || '[]');
-  assert.equal(guestRemain.length > 0, true);
   assert.equal(
-    guestRemain.every((row: { owner?: string }) => row.owner === ACCOUNT_A),
-    true,
+    guestRemain.some((row: { owner?: string }) => row.owner === ACCOUNT_A),
+    false,
   );
+  const overflowRaw =
+    localStorage.getItem(storageKeyFor('ith-account-overflow-v1', ACCOUNT_A)) || '';
+  assert.equal(overflowRaw.includes('g-'), true);
   handleInsuranceAuthIdentity(ACCOUNT_B);
   assert.equal(
     collectLocalProvidersForMerge().some((row) => row.providerSlug.startsWith('g-')),
@@ -837,4 +850,132 @@ test('signed-in unsave does not strip guest or unlabelled device rows', () => {
     (localStorage.getItem('ith-my-insurance-saved-providers-v1') || '').includes('x-agency'),
     true,
   );
+});
+
+test('overflow rows leave the shared guest key, clear with the account, and refill', () => {
+  installBrowser();
+  const doctors = Array.from({ length: MAX_DOCTORS }, (_, i) => ({
+    id: `d${i}`,
+    npi: String(1000000000 + i),
+    name: `C${i}`,
+    savedAt: '2027-01-01',
+    owner: ACCOUNT_A,
+  }));
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  saveResearchWallet({
+    version: 1,
+    updatedAt: 't',
+    plans: [],
+    doctors,
+    drugs: [],
+    preferences: {},
+    notes: '',
+    owner: ACCOUNT_A,
+  });
+  handleInsuranceAuthIdentity(null);
+  upsertWalletDoctor({ npi: '9999999999', name: 'GuestDoc' });
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestWallet(ACCOUNT_A);
+  const guestWallet = localStorage.getItem('ith:research-wallet:v1') || '';
+  assert.equal(guestWallet.includes('GuestDoc'), false);
+  assert.equal(
+    loadAccountOverflow(ACCOUNT_A).walletDoctors.some(
+      (row) => (row as { name?: string }).name === 'GuestDoc',
+    ),
+    true,
+  );
+  saveResearchWallet({
+    ...loadResearchWallet(),
+    doctors: loadResearchWallet().doctors.slice(0, MAX_DOCTORS - 1),
+    owner: ACCOUNT_A,
+  });
+  assert.equal(
+    loadResearchWallet().doctors.some((d) => d.name === 'GuestDoc'),
+    true,
+  );
+  clearAccountPartition(localStorage, ACCOUNT_A);
+  assert.equal(localStorage.getItem(storageKeyFor(ACCOUNT_OVERFLOW_KEY, ACCOUNT_A)), null);
+});
+
+test('cut guest wallet notes go to overflow and stay off the guest key', () => {
+  installBrowser();
+  const long = 'A'.repeat(1990);
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  saveResearchWallet({
+    version: 1,
+    updatedAt: 't',
+    plans: [],
+    doctors: [],
+    drugs: [],
+    preferences: {},
+    notes: long,
+    notesOwner: ACCOUNT_A,
+    owner: ACCOUNT_A,
+  });
+  handleInsuranceAuthIdentity(null);
+  updateWalletNotes('GUESTNOTE important text');
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  const guest = guestWalletForAccountUpload(ACCOUNT_A);
+  assert.ok(guest);
+  const fitted = fitGuestWalletIntoAccount(loadResearchWallet(), guest!, ACCOUNT_A);
+  assert.equal(fitted.wallet.notes.startsWith(long), true);
+  assert.equal(fitted.wallet.notes.length, MAX_NOTES);
+  assert.equal(fitted.leftover.notes.includes('important text'), true);
+  claimImportedGuestWallet(ACCOUNT_A);
+  assert.equal((localStorage.getItem('ith:research-wallet:v1') || '').includes('GUESTNOTE'), false);
+  assert.equal(loadAccountOverflow(ACCOUNT_A).walletNotes.includes('important text'), true);
+  const joined = appendGuestWalletNotesWithOverflow(long, 'GUESTNOTE important text');
+  assert.equal(joined.notes.length, MAX_NOTES);
+  assert.equal(joined.overflowNotes.includes('important text'), true);
+});
+
+test('deleted calculator rows are not re-uploaded after another save', () => {
+  installBrowser();
+  handleInsuranceAuthIdentity(null);
+  addToolSnapshot({ toolId: 'aca_subsidy', title: 'Calc one', summary: 's', href: '/x' });
+  handleInsuranceAuthIdentity(ACCOUNT_A);
+  claimImportedGuestData(ACCOUNT_A);
+  const first = guestCalculatorSnapshotsForMerge().find((row) => row.title === 'Calc one');
+  assert.ok(first);
+  markImportAttemptCompleted(
+    localStorage,
+    calculatorImportFingerprint(ACCOUNT_A, first!),
+  );
+  assert.equal(importAttemptCompleted(localStorage, calculatorImportFingerprint(ACCOUNT_A, first!)), true);
+  addToolSnapshot({ toolId: 'coverage_needs', title: 'Other calc', summary: 's', href: '/y' });
+  const retry = guestCalculatorSnapshotsForMerge();
+  assert.equal(retry.some((row) => row.title === 'Calc one'), false);
+  assert.equal(retry.some((row) => row.title === 'Other calc'), true);
+});
+
+test('combined guest prescriptions are labelled with the account id', async () => {
+  const { combinePrescriptionLists } = await import('@/lib/tools/prescription-basket');
+  const combined = combinePrescriptionLists(
+    [{ id: 'c', name: 'CloudMed', strength: '1', form: 'Tablet', dosage: '1', createdAt: 't', updatedAt: 't', owner: ACCOUNT_A }],
+    [{ id: 'g', name: 'GuestMed', strength: '1', form: 'Tablet', dosage: '1', createdAt: 't', updatedAt: 't', owner: 'guest' }],
+    ACCOUNT_A,
+  );
+  assert.equal(combined.find((row) => row.name === 'GuestMed')?.owner, ACCOUNT_A);
+});
+
+test('dashboard rejects a missing account id on basket reload', async () => {
+  const fs = await import('node:fs/promises');
+  const path = await import('node:path');
+  const src = await fs.readFile(
+    path.join(process.cwd(), 'components', 'my-insurance', 'my-insurance-dashboard.tsx'),
+    'utf8',
+  );
+  assert.equal(/next\.ok && \(!next\.accountId \|\| next\.accountId === bound\.accountId\)/.test(src), false);
+  assert.equal(/next\.ok && next\.accountId === bound\.accountId/.test(src), true);
+});
+
+test('mergeGuestResearchSessionsAction uploads more than the first 20 sessions', async () => {
+  const fs = await import('node:fs/promises');
+  const path = await import('node:path');
+  const src = await fs.readFile(
+    path.join(process.cwd(), 'actions', 'my-insurance.ts'),
+    'utf8',
+  );
+  assert.equal(/guests\.slice\(0,\s*20\)/.test(src), false);
+  assert.equal(/SESSION_MERGE_CAP = 40/.test(src), true);
 });

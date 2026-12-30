@@ -145,18 +145,19 @@ export async function removeProviderAction(
 export async function mergeGuestProvidersAction(
   guests: GuestSavedProvider[],
   expectedAccountId?: string | null,
-): Promise<{ ok: true; merged: number } | { ok: false; error: string }> {
+): Promise<{ ok: true; merged: number; stored: string[] } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
     const decision = cloudWriteDecision(user.id, expectedAccountId ?? null);
     if (!decision.ok) return decision;
-    if (!guests.length) return { ok: true, merged: 0 };
+    if (!guests.length) return { ok: true, merged: 0, stored: [] };
     const supabase = await insuranceDb();
     await ensureUserProfile(await createClient(), user);
 
     const { filterGuestRowsForAccountUpload } = await import('@/lib/my-insurance/local-merge');
     const eligible = filterGuestRowsForAccountUpload(guests, user.id);
     let merged = 0;
+    const stored: string[] = [];
     for (const g of eligible) {
       const { error } = await supabase.from('saved_providers').upsert(
         {
@@ -166,11 +167,14 @@ export async function mergeGuestProvidersAction(
         },
         { onConflict: 'user_id,provider_slug' }
       );
-      if (!error) merged += 1;
+      if (!error) {
+        merged += 1;
+        stored.push(g.providerSlug);
+      }
     }
 
     revalidatePath(MY_INSURANCE_PATH);
-    return { ok: true, merged };
+    return { ok: true, merged, stored };
   } catch {
     return { ok: false, error: 'Sign in required' };
   }
@@ -656,14 +660,15 @@ export type GuestCalculatorSnapshotInput = {
 export async function mergeGuestCalculatorSnapshotsAction(
   snaps: GuestCalculatorSnapshotInput[],
   expectedAccountId?: string | null,
-): Promise<{ ok: true; merged: number } | { ok: false; error: string }> {
+): Promise<{ ok: true; merged: number; stored: string[] } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
     const decision = cloudWriteDecision(user.id, expectedAccountId ?? null);
     if (!decision.ok) return decision;
-    if (!snaps.length) return { ok: true, merged: 0 };
+    if (!snaps.length) return { ok: true, merged: 0, stored: [] };
     const { mapToolIdToCalculatorId } = await import('@/lib/my-insurance/types');
     let merged = 0;
+    const stored: string[] = [];
     const dash = await getMyInsuranceDashboardData();
     const existing = new Set(
       (dash?.calculatorResults ?? []).map(
@@ -673,7 +678,11 @@ export async function mergeGuestCalculatorSnapshotsAction(
     for (const snap of snaps) {
       const calculatorId = mapToolIdToCalculatorId(snap.toolId);
       const key = `${calculatorId}::${(snap.title || '').trim().toLowerCase()}`;
-      if (existing.has(key)) continue;
+      const identity = `${snap.toolId}::${snap.title}`;
+      if (existing.has(key)) {
+        stored.push(identity);
+        continue;
+      }
       const res = await saveCalculatorResultAction({
         calculatorId,
         title: snap.title,
@@ -687,9 +696,10 @@ export async function mergeGuestCalculatorSnapshotsAction(
       if (res.ok) {
         existing.add(key);
         merged += 1;
+        stored.push(identity);
       }
     }
-    return { ok: true, merged };
+    return { ok: true, merged, stored };
   } catch {
     return { ok: false, error: 'Sign in required' };
   }
@@ -791,27 +801,35 @@ export async function deleteResearchSessionAction(
 export async function mergeGuestResearchSessionsAction(
   guests: ResearchSessionInput[],
   expectedAccountId?: string | null,
-): Promise<{ ok: true; merged: number } | { ok: false; error: string }> {
+): Promise<{ ok: true; merged: number; stored: string[] } | { ok: false; error: string }> {
   try {
     const user = await requireAuthenticatedUser();
     const decision = cloudWriteDecision(user.id, expectedAccountId ?? null);
     if (!decision.ok) return decision;
-    if (!guests.length) return { ok: true, merged: 0 };
+    if (!guests.length) return { ok: true, merged: 0, stored: [] };
+    const SESSION_MERGE_CAP = 40;
     const dash = await getMyInsuranceDashboardData();
     const existing = new Set(
       (dash?.researchSessions ?? []).map((row) => (row.resumeHref || '').trim()),
     );
     let merged = 0;
-    for (const g of guests.slice(0, 20)) {
+    const stored: string[] = [];
+    for (const g of guests.slice(0, SESSION_MERGE_CAP)) {
       const resume = (g.resumeHref || '').trim();
-      if (resume && existing.has(resume)) continue;
+      if (resume && existing.has(resume)) {
+        stored.push(resume);
+        continue;
+      }
       const res = await saveResearchSessionAction(g, { sendEmail: false }, expectedAccountId);
       if (res.ok) {
-        if (resume) existing.add(resume);
+        if (resume) {
+          existing.add(resume);
+          stored.push(resume);
+        }
         merged += 1;
       }
     }
-    return { ok: true, merged };
+    return { ok: true, merged, stored };
   } catch {
     return { ok: false, error: 'Sign in required' };
   }

@@ -1,5 +1,6 @@
 import type { ResearchSessionInput, ResearchSessionRow } from '@/lib/my-insurance/types';
 import { GUEST_RESEARCH_SESSIONS_KEY } from '@/lib/my-insurance/constants';
+import { pullOverflowRows, pushAccountOverflow } from '@/lib/my-insurance/account-overflow';
 import {
   activeAccountPartition,
   isOpaqueAccountId,
@@ -29,11 +30,23 @@ function readAll(): ResearchSessionRow[] {
   }
 }
 
-const SESSION_DEVICE_CAP = 40;
+export const SESSION_DEVICE_CAP = 40;
 
 function writeAll(rows: ResearchSessionRow[]) {
   if (typeof window === 'undefined') return;
-  writePartitionedItem(GUEST_RESEARCH_SESSIONS_KEY, JSON.stringify(rows.slice(0, SESSION_DEVICE_CAP)));
+  let next = rows.slice(0, SESSION_DEVICE_CAP);
+  const accountId = activeAccountPartition();
+  if (isOpaqueAccountId(accountId) && next.length < SESSION_DEVICE_CAP) {
+    const extra = pullOverflowRows<ResearchSessionRow>(
+      accountId,
+      'sessions',
+      SESSION_DEVICE_CAP - next.length,
+      (row) => row.resumeHref || row.id,
+      new Set(next.map((row) => row.resumeHref || row.id)),
+    );
+    if (extra.length > 0) next = [...next, ...extra];
+  }
+  writePartitionedItem(GUEST_RESEARCH_SESSIONS_KEY, JSON.stringify(next));
   window.dispatchEvent(new CustomEvent('ith-research-sessions'));
 }
 
@@ -138,26 +151,17 @@ export function claimImportedGuestSessions(accountId: string): void {
     writeAll([...byHref.values()]);
 
     const confirmed = new Set(readAll().map((row) => row.resumeHref));
-    const remain = guest
-      .filter((row) => {
-        if (
-          !guestRowEligibleForAccountUpload(
-            { owner: row.owner ?? row.user_id },
-            accountId,
-          )
-        ) {
-          return true;
-        }
-        return !confirmed.has(row.resumeHref);
-      })
-      .map((row) =>
-        guestRowEligibleForAccountUpload(
+    const leftover = claimed
+      .filter((row) => !confirmed.has(row.resumeHref))
+      .map((row) => ({ ...row, owner: accountId, user_id: accountId }));
+    if (leftover.length > 0) pushAccountOverflow(accountId, { sessions: leftover });
+    const remain = guest.filter(
+      (row) =>
+        !guestRowEligibleForAccountUpload(
           { owner: row.owner ?? row.user_id },
           accountId,
-        )
-          ? { ...row, owner: accountId, user_id: accountId }
-          : row,
-      );
+        ),
+    );
     if (remain.length === 0) removeGuestItem(GUEST_RESEARCH_SESSIONS_KEY);
     else writeGuestItem(GUEST_RESEARCH_SESSIONS_KEY, JSON.stringify(remain));
   } catch {

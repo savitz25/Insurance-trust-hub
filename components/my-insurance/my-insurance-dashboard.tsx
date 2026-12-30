@@ -61,7 +61,7 @@ type Props = {
  * Signed-in adds identity + optional cloud extras (never replaces local with empty).
  */
 export function MyInsuranceDashboard({ initial }: Props) {
-  const { user, loading, openAuth, syncAuthContinuity, signOutLocal } = useMyInsurance();
+  const { user, loading, openAuth, signOutLocal } = useMyInsurance();
   const router = useRouter();
   const [data, setData] = useState(initial);
   const [exporting, setExporting] = useState(false);
@@ -101,8 +101,8 @@ export function MyInsuranceDashboard({ initial }: Props) {
     }
     if (syncedUserId.current === user.id) return;
     syncedUserId.current = user.id;
-    void syncAuthContinuity({ announce: false }).then(() => router.refresh());
-  }, [loading, user, syncAuthContinuity, router]);
+    void router.refresh();
+  }, [loading, user?.id, router]);
 
   const handleExport = async () => {
     const shownAccountId = user?.id ?? null;
@@ -514,7 +514,7 @@ function CloudDrugBasket({
       cancelled = true;
       window.removeEventListener('ith-my-insurance-drug-basket', onMirror);
     };
-  }, [user, initialBasket]);
+  }, [user?.id, initialBasket]);
 
   const items = basket?.items ?? [];
 
@@ -645,7 +645,7 @@ function CloudDrugBasket({
                       if (res.ok) {
                         toast.success('Removed');
                         const next = await getDrugBasketAction();
-                        if (next.ok && (!next.accountId || next.accountId === bound.accountId)) {
+                        if (next.ok && next.accountId === bound.accountId) {
                           setBasket(next.basket);
                         }
                         onRefresh();

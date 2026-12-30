@@ -6,6 +6,7 @@
 
 import { newId, nowIso } from '@/lib/my-insurance/plan-types';
 import {
+  activeAccountPartition,
   isOpaqueAccountId,
   readGuestItem,
   readPartitionedItem,
@@ -16,6 +17,13 @@ import {
 } from '@/lib/my-insurance/device-partition';
 import { normalizePlanOwner, ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
 import { guestRowEligibleForAccountUpload } from '@/lib/my-insurance/local-merge';
+import {
+  loadAccountOverflow,
+  pullOverflowNotes,
+  pullOverflowRows,
+  pushAccountOverflow,
+  replaceWalletOverflow,
+} from '@/lib/my-insurance/account-overflow';
 
 export const RESEARCH_WALLET_KEY = 'ith:research-wallet:v1';
 export const RESEARCH_WALLET_EVENT = 'ith-research-wallet';
@@ -85,20 +93,31 @@ export type ResearchWallet = {
   owner?: string;
 };
 
-const MAX_PLANS = 40;
-const MAX_DOCTORS = 20;
-const MAX_DRUGS = 30;
-const MAX_NOTES = 2000;
+export const MAX_PLANS = 40;
+export const MAX_DOCTORS = 20;
+export const MAX_DRUGS = 30;
+export const MAX_NOTES = 2000;
 
 /** Keep both notes when guest and account differ. Guest is appended. */
 export function appendGuestWalletNotes(accountNotes: string, guestNotes: string): string {
+  return appendGuestWalletNotesWithOverflow(accountNotes, guestNotes).notes;
+}
+
+export function appendGuestWalletNotesWithOverflow(
+  accountNotes: string,
+  guestNotes: string,
+): { notes: string; overflowNotes: string } {
   const account = accountNotes || '';
   const guest = guestNotes || '';
-  if (!guest) return account;
-  if (!account) return guest;
-  if (account === guest || account.includes(guest)) return account;
+  if (!guest) return { notes: account, overflowNotes: '' };
+  if (!account) {
+    if (guest.length <= MAX_NOTES) return { notes: guest, overflowNotes: '' };
+    return { notes: guest.slice(0, MAX_NOTES), overflowNotes: guest };
+  }
+  if (account === guest || account.includes(guest)) return { notes: account, overflowNotes: '' };
   const joined = `${account}\n${guest}`;
-  return joined.slice(0, MAX_NOTES);
+  if (joined.length <= MAX_NOTES) return { notes: joined, overflowNotes: '' };
+  return { notes: joined.slice(0, MAX_NOTES), overflowNotes: guest };
 }
 
 function emptyWallet(): ResearchWallet {
@@ -175,11 +194,13 @@ export function saveResearchWallet(
     if (labelledItemsStale) {
       return { ok: false, error: 'Account research is not writable on this tab.' };
     }
-    const next = normalizeWallet({
+    let next = normalizeWallet({
       ...wallet,
       updatedAt: opts?.preserveUpdatedAt && wallet.updatedAt ? wallet.updatedAt : nowIso(),
       owner,
     });
+    const accountId = isOpaqueAccountId(owner) ? owner : activeAccountPartition();
+    if (isOpaqueAccountId(accountId)) next = refillWalletFromOverflow(accountId, next);
     writePartitionedItem(RESEARCH_WALLET_KEY, JSON.stringify(next));
     dispatchChange();
     return { ok: true };
@@ -258,6 +279,91 @@ function takeOwned<T extends { owner?: string }>(
   return { claimed, remain };
 }
 
+function emptyGuestWallet(updatedAt: string): ResearchWallet {
+  return {
+    version: 1,
+    updatedAt,
+    plans: [],
+    doctors: [],
+    drugs: [],
+    preferences: {},
+    notes: '',
+  };
+}
+
+/**
+ * Guest-key rows plus overflow parked for this account. Overflow is not
+ * consumed here — the cloud merge decides what stays parked.
+ */
+export function collectGuestWalletForAccount(accountId: string): ResearchWallet | null {
+  if (!isOpaqueAccountId(accountId)) return null;
+  const fromKey = guestWalletForAccountUpload(accountId);
+  const overflow = loadAccountOverflow(accountId);
+  const overflowPlans = overflow.walletPlans as WalletSavedPlan[];
+  const overflowDoctors = overflow.walletDoctors as WalletSavedDoctor[];
+  const overflowDrugs = overflow.walletDrugs as WalletSavedDrug[];
+  const hasOverflow =
+    overflowPlans.length > 0 ||
+    overflowDoctors.length > 0 ||
+    overflowDrugs.length > 0 ||
+    Boolean(overflow.walletNotes);
+  if (!fromKey && !hasOverflow) return null;
+  const key = fromKey ?? emptyGuestWallet(nowIso());
+  return {
+    ...key,
+    plans: [...key.plans, ...overflowPlans],
+    doctors: [...key.doctors, ...overflowDoctors],
+    drugs: [...key.drugs, ...overflowDrugs],
+    notes: appendGuestWalletNotes(key.notes || '', overflow.walletNotes),
+  };
+}
+
+export type WalletMergeLeftover = {
+  plans: WalletSavedPlan[];
+  doctors: WalletSavedDoctor[];
+  drugs: WalletSavedDrug[];
+  notes: string;
+};
+
+/** Fold guest-key and overflow wallet rows into the cloud copy. */
+export function mergeSignedInWalletFromGuest(
+  accountId: string,
+  cloudPayload: unknown,
+): {
+  wallet: ResearchWallet;
+  leftover: WalletMergeLeftover;
+  hasRows: boolean;
+  hadCloud: boolean;
+} {
+  const cloud =
+    cloudPayload && typeof cloudPayload === 'object'
+      ? normalizeWallet(cloudPayload)
+      : null;
+  const local = loadResearchWallet();
+  const guest = collectGuestWalletForAccount(accountId);
+  const fitted = fitGuestWalletIntoAccount(
+    cloud ?? local,
+    guest ?? emptyGuestWallet((cloud ?? local).updatedAt),
+    accountId,
+  );
+  const hasRows = Boolean(
+    fitted.wallet.plans.length ||
+      fitted.wallet.doctors.length ||
+      fitted.wallet.drugs.length ||
+      fitted.wallet.notes,
+  );
+  return { ...fitted, hasRows, hadCloud: Boolean(cloud) };
+}
+
+/** After the cloud write succeeds, park leftovers and strip guest-key rows. */
+export function finalizeWalletGuestClaim(
+  accountId: string,
+  leftover: WalletMergeLeftover,
+): void {
+  replaceWalletOverflow(accountId, leftover);
+  claimImportedGuestWallet(accountId);
+}
+
 /** Guest-labelled wallet items and notes on the shared device key. Unlabelled stay put. */
 export function guestWalletForAccountUpload(accountId: string): ResearchWallet | null {
   if (!isBrowser()) return null;
@@ -294,7 +400,7 @@ export function guestWalletForAccountUpload(accountId: string): ResearchWallet |
   }
 }
 
-function takeFitting<T>(
+export function takeFitting<T>(
   existing: T[],
   claimed: T[],
   identity: (row: T) => string,
@@ -314,6 +420,111 @@ function takeFitting<T>(
     next.push(row);
   }
   return { next, leftover };
+}
+
+function refillWalletFromOverflow(accountId: string, wallet: ResearchWallet): ResearchWallet {
+  const plans = takeFitting(
+    wallet.plans,
+    pullOverflowRows<WalletSavedPlan>(
+      accountId,
+      'walletPlans',
+      MAX_PLANS - wallet.plans.length,
+      (row) => `${row.planYear}:${row.planId}`,
+      new Set(wallet.plans.map((p) => `${p.planYear}:${p.planId}`)),
+    ),
+    (p) => `${p.planYear}:${p.planId}`,
+    MAX_PLANS,
+  );
+  const doctors = takeFitting(
+    wallet.doctors,
+    pullOverflowRows<WalletSavedDoctor>(
+      accountId,
+      'walletDoctors',
+      MAX_DOCTORS - wallet.doctors.length,
+      (row) => row.npi,
+      new Set(wallet.doctors.map((d) => d.npi)),
+    ),
+    (d) => d.npi,
+    MAX_DOCTORS,
+  );
+  const drugs = takeFitting(
+    wallet.drugs,
+    pullOverflowRows<WalletSavedDrug>(
+      accountId,
+      'walletDrugs',
+      MAX_DRUGS - wallet.drugs.length,
+      (row) => row.rxcui,
+      new Set(wallet.drugs.map((d) => d.rxcui)),
+    ),
+    (d) => d.rxcui,
+    MAX_DRUGS,
+  );
+  const room = MAX_NOTES - (wallet.notes || '').length;
+  const extraNotes = room > 0 ? pullOverflowNotes(accountId, room) : '';
+  const notes = extraNotes
+    ? appendGuestWalletNotesWithOverflow(wallet.notes, extraNotes).notes
+    : wallet.notes;
+  return {
+    ...wallet,
+    plans: plans.next,
+    doctors: doctors.next,
+    drugs: drugs.next,
+    notes,
+  };
+}
+
+/** Keep existing account rows first. Overflow extras and cut guest notes. */
+export function fitGuestWalletIntoAccount(
+  account: ResearchWallet,
+  guest: ResearchWallet,
+  accountId: string,
+): {
+  wallet: ResearchWallet;
+  leftover: {
+    plans: WalletSavedPlan[];
+    doctors: WalletSavedDoctor[];
+    drugs: WalletSavedDrug[];
+    notes: string;
+  };
+} {
+  const plans = takeFitting(
+    account.plans,
+    guest.plans.map((row) => ({ ...row, owner: accountId })),
+    (p) => `${p.planYear}:${p.planId}`,
+    MAX_PLANS,
+  );
+  const doctors = takeFitting(
+    account.doctors,
+    guest.doctors.map((row) => ({ ...row, owner: accountId })),
+    (d) => d.npi,
+    MAX_DOCTORS,
+  );
+  const drugs = takeFitting(
+    account.drugs,
+    guest.drugs.map((row) => ({ ...row, owner: accountId })),
+    (d) => d.rxcui,
+    MAX_DRUGS,
+  );
+  const notesMerge = appendGuestWalletNotesWithOverflow(account.notes || '', guest.notes || '');
+  return {
+    wallet: {
+      version: 1,
+      updatedAt: account.updatedAt || guest.updatedAt || nowIso(),
+      plans: plans.next,
+      doctors: doctors.next,
+      drugs: drugs.next,
+      preferences: account.preferences,
+      notes: notesMerge.notes,
+      notesOwner: notesMerge.notes ? (account.notesOwner ?? accountId) : account.notesOwner,
+      owner: isOpaqueAccountId(account.owner) ? account.owner : accountId,
+    },
+    leftover: {
+      plans: plans.leftover,
+      doctors: doctors.leftover,
+      drugs: drugs.leftover,
+      notes: notesMerge.overflowNotes,
+    },
+  };
 }
 
 /** Relabel imported guest wallet items as this account and move them into its partition. */
@@ -340,65 +551,46 @@ export function claimImportedGuestWallet(accountId: string): void {
     }
 
     const local = loadResearchWallet();
-    const nextPlans = takeFitting(local.plans, plans.claimed, (p) => `${p.planYear}:${p.planId}`, MAX_PLANS);
-    const nextDoctors = takeFitting(local.doctors, doctors.claimed, (d) => d.npi, MAX_DOCTORS);
-    const nextDrugs = takeFitting(local.drugs, drugs.claimed, (d) => d.rxcui, MAX_DRUGS);
-    const nextNotes = notesEligible
-      ? appendGuestWalletNotes(local.notes, wallet.notes)
-      : local.notes;
-    const saved = saveResearchWallet(
+    const fitted = fitGuestWalletIntoAccount(
+      local,
       {
         version: 1,
+        updatedAt: wallet.updatedAt,
+        plans: plans.claimed,
+        doctors: doctors.claimed,
+        drugs: drugs.claimed,
+        preferences: {},
+        notes: notesEligible ? wallet.notes : '',
+      },
+      accountId,
+    );
+    const saved = saveResearchWallet(
+      {
+        ...fitted.wallet,
         updatedAt: local.updatedAt || wallet.updatedAt,
-        plans: nextPlans.next,
-        doctors: nextDoctors.next,
-        drugs: nextDrugs.next,
-        preferences: local.preferences,
-        notes: nextNotes,
-        notesOwner: nextNotes ? (local.notesOwner ?? accountId) : local.notesOwner,
-        owner: isOpaqueAccountId(local.owner) ? local.owner : accountId,
       },
       { preserveUpdatedAt: true },
     );
     if (!saved.ok) return;
 
-    const confirmed = loadResearchWallet();
-    const confirmedPlanKeys = new Set(confirmed.plans.map((p) => `${p.planYear}:${p.planId}`));
-    const confirmedDoctors = new Set(confirmed.doctors.map((d) => d.npi));
-    const confirmedDrugs = new Set(confirmed.drugs.map((d) => d.rxcui));
-    const notesStored =
-      !notesEligible ||
-      !wallet.notes ||
-      confirmed.notes === wallet.notes ||
-      confirmed.notes.includes(wallet.notes);
+    // Park every claimed guest row in A overflow so a later cloud merge
+    // can fold them in. Local may already hold a copy; overflow is the
+    // source the panel uses instead of appending stale local notes.
+    pushAccountOverflow(accountId, {
+      walletPlans: plans.claimed,
+      walletDoctors: doctors.claimed,
+      walletDrugs: drugs.claimed,
+      walletNotes: notesEligible ? wallet.notes : fitted.leftover.notes || undefined,
+    });
 
     const remain: ResearchWallet = {
       ...wallet,
       updatedAt: wallet.updatedAt,
-      plans: [
-        ...plans.remain,
-        ...plans.claimed
-          .filter((p) => !confirmedPlanKeys.has(`${p.planYear}:${p.planId}`))
-          .map((p) => ({ ...p, owner: accountId })),
-      ],
-      doctors: [
-        ...doctors.remain,
-        ...doctors.claimed
-          .filter((d) => !confirmedDoctors.has(d.npi))
-          .map((d) => ({ ...d, owner: accountId })),
-      ],
-      drugs: [
-        ...drugs.remain,
-        ...drugs.claimed
-          .filter((d) => !confirmedDrugs.has(d.rxcui))
-          .map((d) => ({ ...d, owner: accountId })),
-      ],
-      notes: notesStored ? (notesEligible ? '' : wallet.notes) : wallet.notes,
-      notesOwner: notesStored
-        ? notesEligible
-          ? undefined
-          : wallet.notesOwner
-        : accountId,
+      plans: plans.remain,
+      doctors: doctors.remain,
+      drugs: drugs.remain,
+      notes: notesEligible ? '' : wallet.notes,
+      notesOwner: notesEligible ? undefined : wallet.notesOwner,
     };
     const remainEmpty =
       remain.plans.length === 0 &&

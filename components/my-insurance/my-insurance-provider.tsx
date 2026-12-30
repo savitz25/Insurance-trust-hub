@@ -17,6 +17,7 @@ import {
   ensureUserProfileAction,
   getMyInsuranceDashboardData,
   listSavedProviderSlugsAction,
+  getDrugBasketAction,
   mergeGuestCalculatorSnapshotsAction,
   mergeGuestProvidersAction,
   mergeGuestResearchSessionsAction,
@@ -53,8 +54,9 @@ import {
   welcomeCloudListApplies,
 } from '@/lib/my-insurance/account-upload';
 import { bindSignedInWrite, bindStillApplies } from '@/lib/my-insurance/account-write-bind';
-import { guestCalculatorSnapshotsForMerge } from '@/lib/my-insurance/storage';
+import { guestCalculatorSnapshotsForMerge, MAX_SAVED_PROVIDERS } from '@/lib/my-insurance/storage';
 import { claimImportedGuestData } from '@/lib/my-insurance/guest-claim';
+import { pushAccountOverflow } from '@/lib/my-insurance/account-overflow';
 import {
   deviceImportFingerprint,
   durableImportAttemptId,
@@ -141,6 +143,10 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
         const res = await saveProviderAction(pending.payload, bound.accountId);
         if (res.ok) {
           consumePendingSaveAction();
+          markImportAttemptCompleted(
+            localStorage,
+            `${bound.accountId}:provider:${pending.payload.providerSlug}`,
+          );
           setSavedProviderSlugs((prev) => new Set(prev).add(pending.payload.providerSlug));
           toast.success(`${pending.payload.providerName} saved to My Insurance`);
         }
@@ -156,6 +162,10 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
         }, bound.accountId);
         if (res.ok) {
           consumePendingSaveAction();
+          markImportAttemptCompleted(
+            localStorage,
+            `${bound.accountId}:calc:${pending.payload.calculatorId}::${pending.payload.title}`,
+          );
           toast.success('Saved to Insurance HQ', {
             description: 'Your plan research is in My Insurance',
           });
@@ -167,14 +177,36 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
         const res = await saveResearchSessionAction(pending.payload, { sendEmail: true }, bound.accountId);
         if (res.ok) {
           consumePendingSaveAction();
+          if (pending.payload.resumeHref) {
+            markImportAttemptCompleted(
+              localStorage,
+              `${bound.accountId}:session:${pending.payload.resumeHref}`,
+            );
+          }
           toast.success('Research session saved to Insurance HQ');
         } else toast.error(res.error);
         return;
       }
 
       if (pending.type === 'drug_basket') {
+        const cloudRes = await getDrugBasketAction();
+        const listedId = cloudRes.ok ? cloudRes.accountId : null;
+        if (!cloudRes.ok || !cloudReadMatchesTab(started, listedId)) {
+          return;
+        }
+        const sig = (item: { name?: string; strength?: string; form?: string; dosage?: string }) =>
+          `${item.name || ''}|${item.strength || ''}|${item.form || ''}|${item.dosage || ''}`.toLowerCase();
+        const bySig = new Map<string, (typeof pending.payload.items)[number]>();
+        for (const item of cloudRes.basket?.items ?? []) {
+          bySig.set(sig(item), item);
+        }
+        for (const item of pending.payload.items) {
+          const key = sig(item);
+          if (!bySig.has(key)) bySig.set(key, item);
+        }
+        const combined = [...bySig.values()];
         const res = await saveDrugBasketAction({
-          items: pending.payload.items,
+          items: combined,
           basketName: pending.payload.basketName,
           sendEmail: true,
         }, bound.accountId);
@@ -186,13 +218,13 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
           saveLocalAccountDrugBasket({
             userId: bound.accountId,
             basketName: pending.payload.basketName || 'My prescriptions',
-            items: pending.payload.items,
+            items: combined,
             updatedAt: new Date().toISOString(),
             basketId: res.basketId,
           });
           toast.success('Prescription list saved to My Insurance', {
-            description: `${pending.payload.items.length} medication${
-              pending.payload.items.length === 1 ? '' : 's'
+            description: `${combined.length} medication${
+              combined.length === 1 ? '' : 's'
             } saved in the My Insurance workspace`,
           });
           window.dispatchEvent(new CustomEvent('ith-my-insurance-drug-basket'));
@@ -227,25 +259,52 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
     let importedToLocal = 0;
 
     const attemptStorage = localStorage;
-    const providerFingerprint = `${started.accountId}:providers:${deviceImportFingerprint({
-      providerSlugs: localList.map((p) => p.providerSlug),
-    })}`;
-    if (localList.length > 0 && !importAttemptCompleted(attemptStorage, providerFingerprint)) {
+    const dashEarly = await getMyInsuranceDashboardData();
+    if (!stillThisAccount()) return;
+    if (
+      dashEarly?.accountId &&
+      !cloudReadMatchesTab(started, dashEarly.accountId)
+    ) {
+      return;
+    }
+    const dashMatched = Boolean(dashEarly) && cloudReadMatchesTab(started, dashEarly?.accountId);
+    const trustedDash = dashMatched ? dashEarly : null;
+    const cloudProviderCount = trustedDash?.savedProviders?.length ?? 0;
+    const cloudSlugs = new Set((trustedDash?.savedProviders ?? []).map((p) => p.provider_slug));
+    const newcomers = localList.filter((p) => !cloudSlugs.has(p.providerSlug));
+    const room = Math.max(0, MAX_SAVED_PROVIDERS - cloudProviderCount);
+    const toCloud = newcomers.slice(0, room);
+    const overflowProviders = newcomers.slice(room).map((row) => ({ ...row, owner: started.accountId }));
+    if (overflowProviders.length > 0) {
+      pushAccountOverflow(started.accountId, { providers: overflowProviders });
+    }
+    const unsentProviders = toCloud.filter(
+      (p) => !importAttemptCompleted(attemptStorage, `${started.accountId}:provider:${p.providerSlug}`),
+    );
+    if (unsentProviders.length > 0) {
+      const providerFingerprint = `${started.accountId}:providers:${deviceImportFingerprint({
+        providerSlugs: unsentProviders.map((p) => p.providerSlug),
+      })}`;
       durableImportAttemptId(attemptStorage, providerFingerprint, () => crypto.randomUUID());
-      const res = await mergeGuestProvidersAction(localList, started.accountId);
+      const res = await mergeGuestProvidersAction(unsentProviders, started.accountId);
       if (!stillThisAccount()) return;
       if (res.ok) {
-        markImportAttemptCompleted(attemptStorage, providerFingerprint);
+        const stored = Array.isArray(res.stored)
+          ? res.stored
+          : unsentProviders.map((p) => p.providerSlug);
+        for (const slug of stored) {
+          markImportAttemptCompleted(attemptStorage, `${started.accountId}:provider:${slug}`);
+        }
         if (res.merged > 0) importedToCloud = res.merged;
       }
     }
 
     try {
       const snaps = guestCalculatorSnapshotsForMerge();
-      const calcFingerprint = `${started.accountId}:calcs:${JSON.stringify(
-        snaps.map((s) => s.id).sort(),
-      )}`;
-      if (snaps.length > 0 && !importAttemptCompleted(attemptStorage, calcFingerprint)) {
+      if (snaps.length > 0) {
+        const calcFingerprint = `${started.accountId}:calcs:${JSON.stringify(
+          snaps.map((s) => s.id).sort(),
+        )}`;
         durableImportAttemptId(attemptStorage, calcFingerprint, () => crypto.randomUUID());
         const res = await mergeGuestCalculatorSnapshotsAction(
           snaps.map((s) => ({
@@ -258,22 +317,42 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
           started.accountId,
         );
         if (!stillThisAccount()) return;
-        if (res.ok) markImportAttemptCompleted(attemptStorage, calcFingerprint);
+        if (res.ok) {
+          const stored = Array.isArray(res.stored)
+            ? res.stored
+            : snaps.map((s) => `${s.toolId}::${s.title}`);
+          for (const id of stored) {
+            markImportAttemptCompleted(attemptStorage, `${started.accountId}:calc:${id}`);
+          }
+        }
       }
     } catch {
       /* local research remains on device */
     }
 
     try {
-      const sessions = guestSessionsForMerge();
-      const sessionFingerprint = `${started.accountId}:sessions:${JSON.stringify(
-        sessions.map((s) => s.resumeHref).sort(),
-      )}`;
-      if (sessions.length > 0 && !importAttemptCompleted(attemptStorage, sessionFingerprint)) {
+      const sessions = guestSessionsForMerge().filter(
+        (s) =>
+          !importAttemptCompleted(
+            attemptStorage,
+            `${started.accountId}:session:${s.resumeHref}`,
+          ),
+      );
+      if (sessions.length > 0) {
+        const sessionFingerprint = `${started.accountId}:sessions:${JSON.stringify(
+          sessions.map((s) => s.resumeHref).sort(),
+        )}`;
         durableImportAttemptId(attemptStorage, sessionFingerprint, () => crypto.randomUUID());
         const res = await mergeGuestResearchSessionsAction(sessions, started.accountId);
         if (!stillThisAccount()) return;
-        if (res.ok) markImportAttemptCompleted(attemptStorage, sessionFingerprint);
+        if (res.ok) {
+          const stored = Array.isArray(res.stored)
+            ? res.stored
+            : sessions.map((s) => s.resumeHref);
+          for (const href of stored) {
+            markImportAttemptCompleted(attemptStorage, `${started.accountId}:session:${href}`);
+          }
+        }
       }
     } catch {
       /* guest sessions stay on device */
@@ -355,9 +434,12 @@ export function MyInsuranceProvider({ children }: { children: ReactNode }) {
             handleInsuranceAuthIdentity(data.user?.id ?? null);
             setUser(data.user ?? null);
             if (data.user) {
-              void ensureUserProfileAction(data.user.id);
-              void executePending();
-              if (opts?.importGuest) void syncAuthContinuity({ announce: false });
+              const importGuest = opts?.importGuest;
+              void (async () => {
+                await ensureUserProfileAction(data.user.id);
+                await executePending();
+                if (importGuest) await syncAuthContinuity({ announce: false });
+              })();
             } else {
               rememberCloudSlugs(null, []);
               setSavedProviderSlugs(new Set(localProviderSlugs()));

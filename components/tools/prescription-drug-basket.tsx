@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   Pill,
   Plus,
@@ -87,14 +87,21 @@ export function PrescriptionDrugBasket() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [loadedFromAccount, setLoadedFromAccount] = useState(false);
   const [cloudReady, setCloudReady] = useState(!mi?.user);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const accountKey = mi?.user?.id ?? 'guest';
   const [boundAccount, setBoundAccount] = useState(accountKey);
+  const loadedForUser = useRef<string | null>(null);
+  const dirtyRef = useRef(false);
   if (boundAccount !== accountKey) {
     setBoundAccount(accountKey);
     setItems([]);
     setHydrated(false);
     setLoadedFromAccount(false);
     setCloudReady(!mi?.user);
+    setLoadError(null);
+    loadedForUser.current = null;
+    dirtyRef.current = false;
   }
 
   useEffect(() => {
@@ -107,17 +114,29 @@ export function PrescriptionDrugBasket() {
         ? guestPrescriptionsForAccountUpload(started.accountId)
         : [];
 
-      if (mi?.user && !mi.loading) {
+      if (accountKey !== 'guest') {
         const res = await getDrugBasketAction();
-        const listedId = res.ok ? res.accountId : null;
-        if (cancelled || !cloudReadMatchesTab(started, listedId)) {
+        if (cancelled) return;
+        if (!res.ok) {
+          setItems((prev) => (dirtyRef.current && prev.length > 0 ? prev : draftLocal));
+          setHydrated(true);
+          setCloudReady(false);
+          setLoadError(res.error || 'Could not load your list');
+          return;
+        }
+        const listedId = res.accountId;
+        if (!cloudReadMatchesTab(started, listedId)) {
+          setItems((prev) => (dirtyRef.current && prev.length > 0 ? prev : draftLocal));
+          setHydrated(true);
+          setCloudReady(false);
+          setLoadError('Could not load your list');
           return;
         }
         const cloudItems =
           res.ok && res.basket?.items?.length ? cloudItemsToLocal(res.basket.items) : [];
         let accountItems = cloudItems;
         if (!accountItems.length) {
-          const localAccount = loadLocalAccountDrugBasket(mi.user.id);
+          const localAccount = loadLocalAccountDrugBasket(accountKey);
           if (localAccount?.items?.length) {
             const now = new Date().toISOString();
             const owner = ownerForNewPlan();
@@ -137,15 +156,22 @@ export function PrescriptionDrugBasket() {
         }
         const combined = combinePrescriptionLists(
           accountItems,
-          combinePrescriptionLists(draftLocal, guestItems),
+          combinePrescriptionLists(draftLocal, guestItems, started.accountId),
+          started.accountId,
         );
         if (!cancelled && accountFlightApplies(started)) {
-          setItems(combined);
-          saveBasketToStorage(combined);
+          loadedForUser.current = accountKey;
+          if (dirtyRef.current) {
+            setItems((prev) => (prev.length > 0 ? prev : combined));
+          } else {
+            setItems(combined);
+            saveBasketToStorage(combined);
+          }
           setLoadedFromAccount(accountItems.length > 0);
           setHydrated(true);
           setCloudReady(true);
-          if (cloudItems.length) {
+          setLoadError(null);
+          if (cloudItems.length && !dirtyRef.current) {
             setFeedback(`Loaded ${combined.length} medication(s) from My Insurance`);
           }
         }
@@ -153,19 +179,21 @@ export function PrescriptionDrugBasket() {
       }
 
       if (!cancelled && accountFlightApplies(started)) {
+        loadedForUser.current = accountKey;
         setItems(draftLocal);
         setHydrated(true);
         setCloudReady(true);
+        setLoadError(null);
       }
     }
 
-    // Wait for auth to settle when provider is present
     if (mi?.loading) return;
+    if (loadedForUser.current === accountKey) return;
     void hydrate();
     return () => {
       cancelled = true;
     };
-  }, [mi?.user, mi?.loading, accountKey]);
+  }, [accountKey, mi?.loading, retryNonce]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -210,6 +238,7 @@ export function PrescriptionDrugBasket() {
     const now = new Date().toISOString();
 
     if (editingId) {
+      dirtyRef.current = true;
       setItems((prev) =>
         prev.map((item) =>
           item.id === editingId
@@ -227,6 +256,7 @@ export function PrescriptionDrugBasket() {
         updatedAt: now,
         owner: ownerForNewPlan(),
       };
+      dirtyRef.current = true;
       setItems((prev) => [...prev, item]);
       setFeedback(`Added ${normalized.name} to your list`);
     }
@@ -259,6 +289,7 @@ export function PrescriptionDrugBasket() {
 
   function removeItem(id: string) {
     const target = items.find((i) => i.id === id);
+    dirtyRef.current = true;
     setItems((prev) => prev.filter((i) => i.id !== id));
     if (editingId === id) cancelEdit();
     setFeedback(target ? `Removed ${target.name}` : 'Medication removed');
@@ -266,6 +297,7 @@ export function PrescriptionDrugBasket() {
 
   async function clearAll() {
     // Clear only the on-device draft by default
+    dirtyRef.current = true;
     setItems([]);
     setConfirmClear(false);
     cancelEdit();
@@ -529,6 +561,23 @@ export function PrescriptionDrugBasket() {
                   ? '0 medications in your list'
                   : `${items.length} medication${items.length === 1 ? '' : 's'} in your list`}
             </p>
+            {loadError ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-rose-700">
+                <span>{loadError}</span>
+                <button
+                  type="button"
+                  className="rounded-lg border border-rose-200 bg-white px-2 py-1 font-medium text-rose-800 hover:bg-rose-50"
+                  onClick={() => {
+                    loadedForUser.current = null;
+                    setLoadError(null);
+                    setHydrated(false);
+                    setRetryNonce((n) => n + 1);
+                  }}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
           </div>
           {items.length > 0 && (
             <div className="print:hidden">

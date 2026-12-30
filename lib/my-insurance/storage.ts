@@ -26,6 +26,7 @@ import {
   isOpaqueAccountId,
   readGuestItem,
   readPartitionedItem,
+  removeGuestItem,
   removePartitionedItem,
   writeGuestItem,
   writePartitionedItem,
@@ -33,14 +34,28 @@ import {
 import { normalizePlanOwner, ownerForNewPlan, staleAccountWrite } from '@/lib/my-insurance/plan-owner';
 import { guestRowEligibleForAccountUpload } from '@/lib/my-insurance/local-merge';
 import {
+  loadAccountOverflow,
+  pullOverflowRows,
+  pushAccountOverflow,
+} from '@/lib/my-insurance/account-overflow';
+import { importAttemptCompleted } from '@/lib/my-insurance/guest-import-plan';
+import {
   gateShortlistAdd,
   getShortlisted,
   providersOnPlan,
   SHORTLIST_CAP,
 } from '@/lib/my-insurance/shortlist-rules';
 
-const MAX_SAVED_PROVIDERS = 80;
+export const MAX_SAVED_PROVIDERS = 80;
 const MAX_PLANS = 25;
+const SNAPSHOT_DEVICE_CAP = 12;
+
+export function calculatorImportFingerprint(
+  accountId: string,
+  snap: Pick<ToolSnapshot, 'id' | 'toolId' | 'title'>,
+): string {
+  return `${accountId}:calc:${snap.toolId}::${snap.title}`;
+}
 
 function emptyState(): MyInsuranceState {
   return {
@@ -232,16 +247,58 @@ export function saveState(state: MyInsuranceState): { ok: true } | { ok: false; 
   if (staleAccountWrite(owner)) {
     return { ok: false, error: 'Account research is not writable on this tab.' };
   }
+  let savedProviders = state.savedProviders
+    .map(normalizeProvider)
+    .filter((p) => p.providerSlug);
+  const accountId = owner ?? activeAccountPartition();
+  if (isOpaqueAccountId(accountId) && savedProviders.length > MAX_SAVED_PROVIDERS) {
+    pushAccountOverflow(accountId, { providers: savedProviders.slice(MAX_SAVED_PROVIDERS) });
+    savedProviders = savedProviders.slice(0, MAX_SAVED_PROVIDERS);
+  } else if (isOpaqueAccountId(accountId) && savedProviders.length < MAX_SAVED_PROVIDERS) {
+    const extraProviders = pullOverflowRows<SavedProvider>(
+      accountId,
+      'providers',
+      MAX_SAVED_PROVIDERS - savedProviders.length,
+      (row) => row.providerSlug,
+      new Set(savedProviders.map((row) => row.providerSlug)),
+    );
+    if (extraProviders.length > 0) {
+      savedProviders = [...savedProviders, ...extraProviders.map(normalizeProvider)];
+    }
+  } else {
+    savedProviders = savedProviders.slice(0, MAX_SAVED_PROVIDERS);
+  }
   const next: MyInsuranceState = {
     version: 2,
     activePlanId: state.activePlanId,
     plans: state.plans.slice(0, MAX_PLANS),
-    savedProviders: state.savedProviders
-      .map(normalizeProvider)
-      .filter((p) => p.providerSlug)
-      .slice(0, MAX_SAVED_PROVIDERS),
+    savedProviders,
     owner,
   };
+  if (isOpaqueAccountId(accountId)) {
+    const plan =
+      next.plans.find((p) => p.id === next.activePlanId) ?? next.plans[0];
+    if (plan) {
+      const existing = plan.toolSnapshots ?? [];
+      if (existing.length > SNAPSHOT_DEVICE_CAP) {
+        pushAccountOverflow(accountId, { snapshots: existing.slice(SNAPSHOT_DEVICE_CAP) });
+        plan.toolSnapshots = existing.slice(0, SNAPSHOT_DEVICE_CAP);
+        next.plans = next.plans.map((p) => (p.id === plan.id ? plan : p));
+      } else if (existing.length < SNAPSHOT_DEVICE_CAP) {
+        const extraSnaps = pullOverflowRows<ToolSnapshot>(
+          accountId,
+          'snapshots',
+          SNAPSHOT_DEVICE_CAP - existing.length,
+          (row) => row.id,
+          new Set(existing.map((row) => row.id)),
+        );
+        if (extraSnaps.length > 0) {
+          plan.toolSnapshots = [...existing, ...extraSnaps];
+          next.plans = next.plans.map((p) => (p.id === plan.id ? plan : p));
+        }
+      }
+    }
+  }
   try {
     const json = JSON.stringify(next);
     writePartitionedItem(MY_INSURANCE_STORE_KEY, json);
@@ -930,7 +987,10 @@ export function addToolSnapshot(input: AddToolSnapshotInput): ToolSnapshot | nul
   };
   const existing = plan.toolSnapshots ?? [];
   // Replace same toolId snapshot to avoid unbounded growth
-  const nextSnaps = [snap, ...existing.filter((s) => s.toolId !== snap.toolId)].slice(0, 12);
+  const nextSnaps = [snap, ...existing.filter((s) => s.toolId !== snap.toolId)].slice(
+    0,
+    SNAPSHOT_DEVICE_CAP,
+  );
   const nextPlan: CoveragePlan = {
     ...plan,
     toolSnapshots: nextSnaps,
@@ -965,6 +1025,14 @@ export function getToolSnapshots(planId?: string): ToolSnapshot[] {
   return plan?.toolSnapshots ?? [];
 }
 
+function calculatorAlreadyImported(accountId: string, snap: ToolSnapshot): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  return (
+    importAttemptCompleted(localStorage, calculatorImportFingerprint(accountId, snap)) ||
+    importAttemptCompleted(localStorage, `${accountId}:calc:${snap.id}`)
+  );
+}
+
 /** Guest-labelled calculator snapshots, plus this account's copy for a failed-upload retry. */
 export function guestCalculatorSnapshotsForMerge(): ToolSnapshot[] {
   const accountId = activeAccountPartition();
@@ -974,6 +1042,7 @@ export function guestCalculatorSnapshotsForMerge(): ToolSnapshot[] {
     const take = (snaps: ToolSnapshot[]) => {
       for (const snap of snaps) {
         if (!guestRowEligibleForAccountUpload({ owner: snap.owner }, accountId)) continue;
+        if (calculatorAlreadyImported(accountId, snap)) continue;
         if (!byId.has(snap.id)) byId.set(snap.id, snap);
       }
     };
@@ -983,6 +1052,7 @@ export function guestCalculatorSnapshotsForMerge(): ToolSnapshot[] {
       if (parsed) take(parsed.plans.flatMap((plan) => plan.toolSnapshots ?? []));
     }
     take(loadState().plans.flatMap((plan) => plan.toolSnapshots ?? []));
+    take(loadAccountOverflow(accountId).snapshots as ToolSnapshot[]);
     return [...byId.values()];
   } catch {
     return [];
@@ -1051,7 +1121,7 @@ export function claimImportedGuestStore(accountId: string): void {
         for (const snap of claimedSnaps) {
           const key = `${snap.toolId}::${snap.title}`;
           if (seen.has(key)) continue;
-          if (nextSnaps.length >= 12) break;
+          if (nextSnaps.length >= SNAPSHOT_DEVICE_CAP) break;
           seen.add(key);
           nextSnaps.unshift({ ...snap, owner: accountId });
         }
@@ -1066,36 +1136,42 @@ export function claimImportedGuestStore(accountId: string): void {
     const confirmedSnapIds = new Set(
       confirmed.plans.flatMap((p) => (p.toolSnapshots ?? []).map((s) => s.id)),
     );
-    const remainProviders = parsed.savedProviders
-      .filter((row) => {
-        if (!guestRowEligibleForAccountUpload(row, accountId)) return true;
-        return !confirmedSlugs.has(row.providerSlug);
-      })
-      .map((row) =>
-        guestRowEligibleForAccountUpload(row, accountId) ? { ...row, owner: accountId } : row,
-      );
+    const leftoverProviders = providers.claimed.filter(
+      (row) => !confirmedSlugs.has(row.providerSlug),
+    );
+    const leftoverSnaps = claimedSnaps.filter((snap) => !confirmedSnapIds.has(snap.id));
+    if (leftoverProviders.length > 0 || leftoverSnaps.length > 0) {
+      pushAccountOverflow(accountId, {
+        providers: leftoverProviders,
+        snapshots: leftoverSnaps,
+      });
+    }
+    const remainProviders = parsed.savedProviders.filter(
+      (row) => !guestRowEligibleForAccountUpload(row, accountId),
+    );
     const remainIds = new Set(remainProviders.map((p) => p.id));
     const remainState: MyInsuranceState = {
       ...parsed,
       savedProviders: remainProviders,
       plans: parsed.plans.map((plan) => ({
         ...plan,
-        toolSnapshots: (plan.toolSnapshots ?? [])
-          .filter((snap) => {
-            if (!guestRowEligibleForAccountUpload({ owner: snap.owner }, accountId)) return true;
-            return !confirmedSnapIds.has(snap.id);
-          })
-          .map((snap) =>
-            guestRowEligibleForAccountUpload({ owner: snap.owner }, accountId)
-              ? { ...snap, owner: accountId }
-              : snap,
-          ),
+        toolSnapshots: (plan.toolSnapshots ?? []).filter(
+          (snap) => !guestRowEligibleForAccountUpload({ owner: snap.owner }, accountId),
+        ),
         savedProviderIds: plan.savedProviderIds.filter((id) => remainIds.has(id)),
       })),
       owner: parsed.owner === 'guest' ? undefined : parsed.owner,
     };
-    writeGuestItem(MY_INSURANCE_STORE_KEY, JSON.stringify(remainState));
-    writeGuestItem(MY_INSURANCE_STORE_KEY_LEGACY, JSON.stringify(remainState));
+    const remainEmpty =
+      remainState.savedProviders.length === 0 &&
+      remainState.plans.every((plan) => (plan.toolSnapshots ?? []).length === 0);
+    if (remainEmpty) {
+      removeGuestItem(MY_INSURANCE_STORE_KEY);
+      removeGuestItem(MY_INSURANCE_STORE_KEY_LEGACY);
+    } else {
+      writeGuestItem(MY_INSURANCE_STORE_KEY, JSON.stringify(remainState));
+      writeGuestItem(MY_INSURANCE_STORE_KEY_LEGACY, JSON.stringify(remainState));
+    }
   } catch {
     /* guest rows stay on the device */
   }

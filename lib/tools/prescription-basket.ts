@@ -1,6 +1,8 @@
 /** Client-side prescription drug basket — structured for future My Health account sync. */
 
+import { pullOverflowRows, pushAccountOverflow } from '@/lib/my-insurance/account-overflow';
 import {
+  activeAccountPartition,
   isOpaqueAccountId,
   readGuestItem,
   readPartitionedItem,
@@ -160,7 +162,19 @@ export function saveBasketToStorage(items: PrescriptionItem[]): void {
   if (typeof window === 'undefined') return;
   try {
     if (items.some((item) => staleAccountWrite(item.owner))) return;
-    writePartitionedItem(PRESCRIPTION_BASKET_STORAGE_KEY, JSON.stringify(items));
+    let next = items;
+    const accountId = activeAccountPartition();
+    if (isOpaqueAccountId(accountId)) {
+      const extra = pullOverflowRows<PrescriptionItem>(
+        accountId,
+        'prescriptions',
+        Number.POSITIVE_INFINITY,
+        (row) => row.id,
+        new Set(items.map((row) => row.id)),
+      );
+      if (extra.length > 0) next = [...items, ...extra];
+    }
+    writePartitionedItem(PRESCRIPTION_BASKET_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // Quota or private mode — fail silently; UI still works for session
   }
@@ -189,6 +203,7 @@ export function prescriptionIdentity(item: Pick<PrescriptionItem, 'id' | 'name' 
 export function combinePrescriptionLists(
   accountItems: PrescriptionItem[],
   guestItems: PrescriptionItem[],
+  accountId?: string | null,
 ): PrescriptionItem[] {
   const byId = new Map<string, PrescriptionItem>();
   const bySig = new Set<string>();
@@ -196,9 +211,11 @@ export function combinePrescriptionLists(
     byId.set(item.id, item);
     bySig.add(prescriptionIdentity(item));
   }
+  const owner = isOpaqueAccountId(accountId) ? accountId : undefined;
   for (const item of guestItems) {
     if (byId.has(item.id) || bySig.has(prescriptionIdentity(item))) continue;
-    byId.set(item.id, item);
+    const labelled = owner ? { ...item, owner } : item;
+    byId.set(item.id, labelled);
     bySig.add(prescriptionIdentity(item));
   }
   return [...byId.values()];
@@ -216,21 +233,18 @@ export function claimImportedGuestPrescriptions(accountId: string): void {
       .filter((item) => guestRowEligibleForAccountUpload({ owner: item.owner }, accountId))
       .map((item) => ({ ...item, owner: accountId }));
     if (claimed.length === 0) return;
-    const combined = combinePrescriptionLists(loadBasketFromStorage(), claimed);
+    const combined = combinePrescriptionLists(loadBasketFromStorage(), claimed, accountId);
     writePartitionedItem(PRESCRIPTION_BASKET_STORAGE_KEY, JSON.stringify(combined));
     const confirmed = loadBasketFromStorage();
     const confirmedIds = new Set(confirmed.map((item) => item.id));
     const confirmedSigs = new Set(confirmed.map((item) => prescriptionIdentity(item)));
-    const remain = items
-      .filter((item) => {
-        if (!guestRowEligibleForAccountUpload({ owner: item.owner }, accountId)) return true;
-        return !confirmedIds.has(item.id) && !confirmedSigs.has(prescriptionIdentity(item));
-      })
-      .map((item) =>
-        guestRowEligibleForAccountUpload({ owner: item.owner }, accountId)
-          ? { ...item, owner: accountId }
-          : item,
-      );
+    const leftover = claimed.filter(
+      (item) => !confirmedIds.has(item.id) && !confirmedSigs.has(prescriptionIdentity(item)),
+    );
+    if (leftover.length > 0) pushAccountOverflow(accountId, { prescriptions: leftover });
+    const remain = items.filter(
+      (item) => !guestRowEligibleForAccountUpload({ owner: item.owner }, accountId),
+    );
     if (remain.length === 0) removeGuestItem(PRESCRIPTION_BASKET_STORAGE_KEY);
     else writeGuestItem(PRESCRIPTION_BASKET_STORAGE_KEY, JSON.stringify(remain));
   } catch {
