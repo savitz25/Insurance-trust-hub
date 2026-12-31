@@ -101,6 +101,19 @@ export function InsuranceHomeIntelligence({
             No paid ranking. No Trust Score. We organize public evidence. You
             decide.
           </p>
+          <nav aria-label="Popular research tasks" className="mt-5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+            {JOURNEYS.map(({ href, cta, Icon }) => (
+              <Link
+                key={href}
+                href={href}
+                data-intel-event="insurance_intel_explore"
+                className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-xl border border-sky-200 bg-white px-3 text-sm font-semibold text-[#0A2540] outline-none hover:border-sky-400 hover:bg-sky-50 focus-visible:ring-2 focus-visible:ring-sky-600"
+              >
+                <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-sky-700" />
+                <span className="min-w-0">{cta}</span>
+              </Link>
+            ))}
+          </nav>
           <div className="mt-6 max-w-5xl">
             <InsuranceSpecialistSearchShell compact />
           </div>
