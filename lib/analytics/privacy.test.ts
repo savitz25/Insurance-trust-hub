@@ -471,6 +471,78 @@ test('sdk privacy 003 strips encoded urls and nested flag fields', () => {
   );
 });
 
+test('transport guard keeps posthog-js distinct_id and token inside event properties', () => {
+  const distinctId = '11111111-1111-4111-8111-111111111111';
+  const token = 'phc_test_project';
+  const deviceId = '22222222-2222-4222-8222-222222222222';
+  const sessionId = '33333333-3333-4333-8333-333333333333';
+  const windowId = '44444444-4444-4444-8444-444444444444';
+  const insertId = '55555555-5555-4555-8555-555555555555';
+  const sentAt = '2026-12-31T15:04:05.000Z';
+  const body = sanitizeAnalyticsRequestBody(
+    JSON.stringify({
+      api_key: token,
+      batch: [
+        {
+          event: '$pageview',
+          timestamp: sentAt,
+          properties: {
+            distinct_id: distinctId,
+            token,
+            api_key: token,
+            $device_id: deviceId,
+            $session_id: sessionId,
+            $window_id: windowId,
+            $insert_id: insertId,
+            $lib: 'web',
+            $lib_version: '1.234.0',
+            $time: 1767193445000,
+            $sent_at: sentAt,
+            timestamp: sentAt,
+            uuid: insertId,
+            offset: 0,
+            $current_url: 'https://www.insurancetrusthub.com/ask?q=atorvastatin+20&code=abc123&state=FL',
+            $pathname: '/ask',
+            email: 'person@example.com',
+            display_name: 'person@example.com',
+            q: 'raw medicare search',
+            note: 'PRIVATE_PLAN_NOTE',
+            $set: { token: 'AuthZ9x7', email: 'nested@example.com' },
+          },
+        },
+      ],
+    }),
+  );
+  assert.ok(body);
+  const parsed = JSON.parse(body) as {
+    batch: Array<{ properties: Record<string, unknown> }>;
+  };
+  const properties = parsed.batch[0]?.properties;
+  assert.ok(properties);
+  assert.equal(properties.distinct_id, distinctId);
+  assert.equal(properties.token, token);
+  assert.equal(properties.api_key, token);
+  assert.equal(properties.$device_id, deviceId);
+  assert.equal(properties.$session_id, sessionId);
+  assert.equal(properties.$window_id, windowId);
+  assert.equal(properties.$insert_id, insertId);
+  assert.equal(properties.$lib, 'web');
+  assert.equal(properties.$lib_version, '1.234.0');
+  assert.equal(properties.$time, 1767193445000);
+  assert.equal(properties.$sent_at, sentAt);
+  assert.equal(properties.timestamp, sentAt);
+  assert.equal(properties.uuid, insertId);
+  assert.equal(properties.offset, 0);
+  assert.equal(properties.$current_url, 'https://www.insurancetrusthub.com/ask?state=FL');
+  assert.equal(properties.$pathname, 'https://www.insurancetrusthub.com/ask');
+  assert.equal(properties.email, undefined);
+  assert.equal(properties.display_name, '');
+  assert.equal(properties.q, undefined);
+  assert.equal(properties.note, undefined);
+  assert.equal(JSON.stringify(properties.$set).includes('AuthZ9x7'), false);
+  assert.equal(/person@example\.com|nested@example\.com|PRIVATE_|atorvastatin|abc123|AuthZ9x7|raw medicare/.test(body), false);
+});
+
 test('replay snapshot masks medication and plan text inside My Insurance containers', () => {
   assert.equal(POSTHOG_INIT_CONFIG.disable_session_recording, false);
   assert.equal(POSTHOG_INIT_CONFIG.autocapture, true);

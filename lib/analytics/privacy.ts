@@ -748,6 +748,34 @@ function isProtocolField(key: string): boolean {
   return key === 'token' || key === 'api_key' || key === 'distinct_id' || key === '$device_id';
 }
 
+/**
+ * posthog-js writes these on each event's properties. Move's live allowlist
+ * keeps every `$` key plus token, distinct_id, timestamp, uuid, offset, and
+ * api_key. `$current_url` and other `$` URL fields stay on the sanitizer.
+ */
+const SDK_PROPERTY_CONTROL_FIELDS = new Set([
+  'distinct_id',
+  'token',
+  'api_key',
+  'timestamp',
+  'uuid',
+  'offset',
+  '$device_id',
+  '$session_id',
+  '$window_id',
+  '$insert_id',
+  '$lib',
+  '$lib_version',
+  '$time',
+  '$sent_at',
+]);
+
+function controlValueForProperties(value: unknown): unknown {
+  const next = sanitizeOutboundValue(value, 'other');
+  if (next == null || next === '') return undefined;
+  return next;
+}
+
 function isPersonBag(key: string): boolean {
   return (
     key === 'person_properties' ||
@@ -759,7 +787,11 @@ function isPersonBag(key: string): boolean {
   );
 }
 
-/** Protocol ids stay on the request envelope. Nested search, auth, and token fields do not. */
+/**
+ * Protocol ids stay on the request envelope and inside event properties,
+ * where posthog-js puts distinct_id and token. Person bags still drop them.
+ * Emails, PRIVATE_ values, URL codes, and raw search text are still removed.
+ */
 function sanitizeOutboundValue(
   value: unknown,
   where: 'root' | 'event' | 'props' | 'person' | 'other' = 'root',
@@ -772,6 +804,11 @@ function sanitizeOutboundValue(
     const out: Record<string, unknown> = {};
     for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
       const envelope = where === 'root' || where === 'event';
+      if (where === 'props' && SDK_PROPERTY_CONTROL_FIELDS.has(childKey)) {
+        const next = controlValueForProperties(child);
+        if (next !== undefined) out[childKey] = next;
+        continue;
+      }
       if (isProtocolField(childKey)) {
         if (envelope) out[childKey] = child;
         continue;
