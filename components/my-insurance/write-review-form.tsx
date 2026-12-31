@@ -82,7 +82,7 @@ export function WriteReviewForm({ providerSlug, providerName }: Props) {
       <div className="rounded-2xl border border-[#E0F2FE] bg-[#E0F2FE]/50 p-6 text-center">
         <CheckCircle2 className="mx-auto h-9 w-9 text-[#0284C7]" />
         <h3 className="mt-3 text-lg font-semibold text-slate-900">Thank you</h3>
-        <p className="mt-2 text-sm text-slate-600">
+        <p className="mt-2 text-sm text-slate-600" data-ph-mask>
           Your review of {providerName} is <strong>pending moderation</strong> before public display.
           You can find it under My Reviews in Insurance HQ.
         </p>

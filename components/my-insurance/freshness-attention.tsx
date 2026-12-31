@@ -25,7 +25,7 @@ export function FreshnessAttention({ items }: { items: LicenseFreshnessItem[] })
           </CardContent>
         </Card>
       ) : (
-        <ul className="divide-y rounded-2xl border border-amber-200 bg-amber-50/40 shadow-sm">
+        <ul className="divide-y rounded-2xl border border-amber-200 bg-amber-50/40 shadow-sm" data-ph-mask>
           {items.map((item) => (
             <li
               key={item.providerSlug}

@@ -421,7 +421,7 @@ export function PrescriptionDrugBasket() {
               aria-invalid={Boolean(errors.name)}
               aria-describedby={errors.name ? `${formId}-name-err` : undefined}
             />
-            <datalist id={`${formId}-suggestions`}>
+            <datalist id={`${formId}-suggestions`} data-ph-mask>
               {COMMON_MEDICATIONS.map((m) => (
                 <option key={m} value={m} />
               ))}
@@ -541,7 +541,7 @@ export function PrescriptionDrugBasket() {
             <Sparkles className="h-3.5 w-3.5 text-[#0284C7]" aria-hidden />
             Quick-add common medications
           </p>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2" data-ph-mask>
             {COMMON_MEDICATIONS.map((name) => (
               <button
                 key={name}
@@ -647,7 +647,11 @@ export function PrescriptionDrugBasket() {
             </p>
           </div>
         ) : (
-          <ul className="divide-y divide-slate-100" aria-label="Prescription medications">
+          <ul
+            className="divide-y divide-slate-100"
+            aria-label="Prescription medications"
+            data-ph-mask
+          >
             {items.map((item) => (
               <li
                 key={item.id}
@@ -674,7 +678,7 @@ export function PrescriptionDrugBasket() {
                     type="button"
                     onClick={() => startEdit(item)}
                     className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:border-[#0284C7]/40 hover:bg-[#E0F2FE] hover:text-[#0A2540]"
-                    aria-label={`Edit ${item.name}`}
+                    aria-label="Edit medication"
                   >
                     <Pencil className="h-4 w-4" aria-hidden />
                     Edit
@@ -683,7 +687,7 @@ export function PrescriptionDrugBasket() {
                     type="button"
                     onClick={() => removeItem(item.id)}
                     className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-800"
-                    aria-label={`Remove ${item.name}`}
+                    aria-label="Remove medication"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden />
                     Remove

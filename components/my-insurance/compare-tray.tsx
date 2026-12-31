@@ -39,7 +39,7 @@ export function CompareTray() {
       >
         <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-[#0284C7]/30 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur">
           <GitCompare className="h-4 w-4 shrink-0 text-[#0284C7]" aria-hidden />
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800" data-ph-mask>
             {items.length} selected: {items.map((i) => i.name).join(', ')}
           </span>
           <Button size="sm" className="bg-[#0284C7] hover:bg-[#1E3A8A]" asChild>
@@ -58,7 +58,7 @@ export function CompareTray() {
       </div>
 
       <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E0F2FE] bg-white/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg backdrop-blur md:hidden">
-        <div className="mb-2 flex flex-wrap gap-1">
+        <div className="mb-2 flex flex-wrap gap-1" data-ph-mask>
           {items.map((i) => (
             <button
               key={i.slug}

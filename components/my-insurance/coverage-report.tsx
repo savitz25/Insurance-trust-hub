@@ -172,7 +172,7 @@ export function CoverageReport() {
   return (
     <div className="space-y-8 print:space-y-4">
       <header className="print:break-inside-avoid">
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl" data-ph-mask>
           {plan?.label
             ? `Coverage research: ${plan.label}`
             : 'Your coverage research summary'}
@@ -208,7 +208,7 @@ export function CoverageReport() {
       </header>
 
       {plan ? (
-        <section className="rounded-xl border bg-white p-5 print:border-slate-300">
+        <section className="rounded-xl border bg-white p-5 print:border-slate-300" data-ph-mask>
           <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Plan</h2>
           <p className="mt-1 text-lg font-semibold text-slate-900">{plan.label}</p>
           <p className="mt-2 text-sm text-slate-600">
@@ -242,7 +242,7 @@ export function CoverageReport() {
             </Link>
           </p>
         ) : (
-          <ul className="mt-3 space-y-3">
+          <ul className="mt-3 space-y-3" data-ph-mask>
             {shortlist.map((p) => (
               <li key={p.id} className="rounded-lg border border-slate-100 bg-slate-50/80 px-3 py-3">
                 <p className="font-semibold text-slate-900">{p.providerName}</p>
@@ -280,7 +280,7 @@ export function CoverageReport() {
           <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
             Tool snapshots
           </h2>
-          <ul className="mt-3 space-y-3">
+          <ul className="mt-3 space-y-3" data-ph-mask>
             {snapshots.map((s) => (
               <li key={s.id} className="rounded-lg border border-slate-100 px-3 py-3">
                 <p className="font-semibold text-slate-900">{s.title}</p>

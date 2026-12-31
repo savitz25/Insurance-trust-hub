@@ -239,7 +239,7 @@ export function GuestInsuranceHq() {
       <Card className="border-0 shadow-none">
         <CardHeader className="pb-3 pt-0">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
+            <div data-ph-mask>
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#0284C7]">
                 Active plan
               </p>
@@ -256,6 +256,7 @@ export function GuestInsuranceHq() {
                 <label className="flex items-center gap-2 text-sm text-slate-600">
                   <span className="sr-only">Switch plan</span>
                   <select
+                    data-ph-mask
                     className="h-9 max-w-[14rem] rounded-md border border-slate-200 bg-white px-2 text-sm font-medium text-slate-800"
                     value={plan?.id ?? ''}
                     onChange={(e) => {
@@ -625,7 +626,7 @@ function ProviderList({
   onRemove: (slug: string) => void;
 }) {
   return (
-    <ul className="space-y-3">
+    <ul className="space-y-3" data-ph-mask>
       {items.map((p) => {
         const retired = isRetiredSyntheticSeedSlug(p.providerSlug);
         const insurer = isInsurerSaveKey(p.providerSlug);

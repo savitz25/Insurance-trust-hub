@@ -134,7 +134,7 @@ export function ProviderCompareView({ providers, comparisonId }: Props) {
       </div>
 
       {/* Desktop table */}
-      <div className="hidden overflow-x-auto rounded-2xl border bg-white shadow-sm md:block">
+      <div className="hidden overflow-x-auto rounded-2xl border bg-white shadow-sm md:block" data-ph-mask>
         <table className="w-full min-w-[640px] text-left text-sm">
           <thead>
             <tr className="border-b bg-slate-50">
@@ -171,7 +171,7 @@ export function ProviderCompareView({ providers, comparisonId }: Props) {
       </div>
 
       {/* Mobile stacked cards */}
-      <div className="grid gap-4 md:hidden">
+      <div className="grid gap-4 md:hidden" data-ph-mask>
         {providers.map((p, idx) => (
           <div key={p.slug} className="rounded-2xl border bg-white p-4 shadow-sm">
             <Link
