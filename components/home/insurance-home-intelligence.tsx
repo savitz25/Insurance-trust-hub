@@ -55,15 +55,47 @@ const HEADLINE_KEYS = [
   "credential_observations",
 ] as const;
 
+/** Source records older than this are disclosed as stale. */
+export const STALE_RECORD_DAYS = 90;
+
 function formatDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return date.toLocaleDateString("en-US", {
     year: "numeric",
-    month: "long",
+    month: "short",
     day: "numeric",
     timeZone: "UTC",
   });
+}
+
+/**
+ * Source-record retrieval and summary generation are different clocks.
+ * Uses the oldest stored retrieval among the headline rows.
+ */
+export function describeRecordDates(
+  retrievedAt: Array<string | null>,
+  generatedAt: string,
+  now: number,
+): { line: string; stale: boolean; ageDays: number | null; staleNotice: string | null } {
+  const times = retrievedAt
+    .map((iso) => (iso ? new Date(iso).getTime() : Number.NaN))
+    .filter((time) => Number.isFinite(time));
+  const summary = formatDate(generatedAt);
+  if (!times.length) {
+    return { line: `Summary generated ${summary}.`, stale: false, ageDays: null, staleNotice: null };
+  }
+  const oldest = Math.min(...times);
+  const ageDays = Math.floor((now - oldest) / 86_400_000);
+  const stale = ageDays > STALE_RECORD_DAYS;
+  return {
+    line: `Records retrieved ${formatDate(new Date(oldest).toISOString())}; summary generated ${summary}.`,
+    stale,
+    ageDays,
+    staleNotice: stale
+      ? `These records are more than ${STALE_RECORD_DAYS} days old (${ageDays} days since retrieval); current figures may differ.`
+      : null,
+  };
 }
 
 export function InsuranceHomeIntelligence({
@@ -77,7 +109,11 @@ export function InsuranceHomeIntelligence({
   const headlines = HEADLINE_KEYS.map((key) => inventory.find((row) => row.key === key)).filter(
     (row): row is NonNullable<typeof row> => Boolean(row),
   );
-  const countsAsOf = formatDate(metrics.generatedAt);
+  const dates = describeRecordDates(
+    headlines.map((row) => row.retrievedAt ?? null),
+    metrics.generatedAt,
+    Date.now(),
+  );
   return (
     <main
       className="overflow-x-clip bg-white text-slate-800"
@@ -180,7 +216,13 @@ export function InsuranceHomeIntelligence({
             ))}
           </dl>
           <p className="mt-4 max-w-3xl text-sm text-slate-300">
-            Research-record counts as of {countsAsOf}. Each figure counts a
+            {dates.line}{" "}
+            {dates.stale ? (
+              <strong className="font-semibold text-amber-200" data-records-stale>
+                {dates.staleNotice}{" "}
+              </strong>
+            ) : null}
+            Each figure counts a
             different kind of record and they are not added together. The
             state count reflects pages published today.
           </p>

@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { buildInsuranceHomepageEvidenceInventory } from "../lib/metrics/insurance-home-evidence-inventory";
 import metricsJson from "../data/home/insurance-network-metrics-v1.json";
 import type { InsuranceNetworkMetricsV1 } from "../lib/metrics/insurance-network-metrics-v1";
+import { describeRecordDates } from "../components/home/insurance-home-intelligence";
 
 const src = (p: string) => readFileSync(p, "utf8");
 const page = src("app/page.tsx");
@@ -55,7 +56,26 @@ for (const key of keys) {
   const row = inventory.find((r) => r.key === key);
   ok(row && row.publicationStatus === "PUBLIC" && typeof row.value === "number", `headline ${key} is a public numeric measure`);
 }
-ok(home.includes("formatDate(metrics.generatedAt)") && home.includes("as of {countsAsOf}"), "headline counts are dated");
+ok(home.includes("describeRecordDates(") && home.includes("metrics.generatedAt") && home.includes("row.retrievedAt"), "headline dates come from stored values");
+
+// R2: retrieval date and summary generation date are separate; >90 days is disclosed.
+const generatedAt = (metricsJson as InsuranceNetworkMetricsV1).generatedAt;
+const stored = keys.map((key) => inventory.find((r) => r.key === key)?.retrievedAt ?? null);
+ok(stored.every((v) => typeof v === "string"), "every headline row has a stored retrieval date");
+const fresh = describeRecordDates(stored, generatedAt, Date.parse("2026-10-01T00:00:00Z"));
+ok(fresh.line === "Records retrieved Sep 13, 2026; summary generated Sep 29, 2026.", `stored-date wording: ${fresh.line}`);
+ok(!fresh.stale && fresh.staleNotice === null, "18-day-old records are not flagged");
+const edge = describeRecordDates(stored, generatedAt, Date.parse("2026-12-12T15:23:00.840Z"));
+ok(edge.ageDays === 90 && !edge.stale, "exactly 90 days is not flagged");
+const old = describeRecordDates(stored, generatedAt, Date.parse("2026-12-31T12:00:00Z"));
+ok(old.stale && old.ageDays === 108, "records past 90 days are flagged");
+ok(old.staleNotice === "These records are more than 90 days old (108 days since retrieval); current figures may differ.", `stale notice: ${old.staleNotice}`);
+const mixed = describeRecordDates(["2026-09-20T00:00:00Z", "2026-09-13T15:23:00.840Z"], "2026-09-29T20:15:54.618Z", Date.parse("2026-10-01T00:00:00Z"));
+ok(mixed.line.startsWith("Records retrieved Sep 13, 2026;"), "oldest retrieval date is shown");
+const none = describeRecordDates([null], generatedAt, Date.now());
+ok(none.line === "Summary generated Sep 29, 2026." && !none.stale, "no stored retrieval date: no retrieval claim");
+ok(!/Sep 13|Sep 29|2026-09/.test(home), "no hardcoded dates in the homepage");
+ok(home.includes("data-records-stale") && home.includes("{dates.staleNotice}"), "stale notice renders");
 ok(!/verified agents|\d+\+\s|trusted by|best |top-rated/i.test(home), "no exaggerated trust claims on homepage");
 
 // No unsupported specialty advertising on the homepage.
