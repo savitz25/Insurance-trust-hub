@@ -102,4 +102,20 @@ for (const needle of [
 ]) ok(research.includes(needle), `/research keeps: ${needle}`);
 ok((research.match(/<h1/g) ?? []).length === 1 && (home.match(/<h1/g) ?? []).length === 1, "one h1 per page");
 
+// Final R2 addendum: headline wording and the Research nav link.
+const agencies = inventory.find((r) => r.key === "insurance_agencies");
+ok(agencies?.value === 82071 && agencies.display === "82,071", "agency measure unchanged at 82,071");
+ok(agencies?.label === "Insurance agencies", "inventory label unchanged on /research");
+ok(home.includes('insurance_agencies: "Agency records in our research graph (before license-type filtering)"'), "homepage relabels the 82,071 headline");
+ok(home.includes("{HEADLINE_LABELS[row.key] ?? row.label}"), "relabel applies to the headline only");
+const design = src("lib/design/insurance-design-system.ts");
+const navBlock = design.slice(design.indexOf("export const INSURANCE_HEADER_NAV"), design.indexOf("] as const;", design.indexOf("export const INSURANCE_HEADER_NAV")));
+ok(navBlock.includes("{ href: '/research', label: 'Research' }"), "header Research links to /research");
+ok(!navBlock.includes("{ href: '/tools', label: 'Research' }"), "header Research no longer links to /tools");
+for (const [href, label] of [["/ask", "Ask"], ["/tools/marketplace-plan-research", "Marketplace"], ["/medicare", "Medicare"], ["/guides", "Guides"], ["/directory", "Directory"], ["/data/plan-complaint-index", "Data"], ["/methodology", "Methodology"]]) {
+  ok(navBlock.includes(`{ href: '${href}', label: '${label}' }`), `nav keeps ${label}`);
+}
+const navbar = src("components/navbar.tsx");
+ok(navbar.includes("{INSURANCE_HEADER_NAV.map((item) => (") && navbar.includes("const PRIMARY_NAV = INSURANCE_HEADER_NAV.filter"), "header and mobile menu both read INSURANCE_HEADER_NAV");
+
 console.log(`INS-THUNDERSTORM-001D-HOME PASS ${n} checks`);

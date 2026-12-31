@@ -264,7 +264,7 @@ export const INSURANCE_NETWORK_SECTION = {
  */
 export const INSURANCE_HEADER_NAV = [
   { href: '/ask', label: 'Ask' },
-  { href: '/tools', label: 'Research' },
+  { href: '/research', label: 'Research' },
   { href: '/tools/marketplace-plan-research', label: 'Marketplace' },
   { href: '/medicare', label: 'Medicare' },
   { href: '/guides', label: 'Guides' },

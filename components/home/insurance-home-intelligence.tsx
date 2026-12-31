@@ -55,6 +55,11 @@ const HEADLINE_KEYS = [
   "credential_observations",
 ] as const;
 
+/** Homepage wording for a headline; the underlying measure is unchanged. */
+const HEADLINE_LABELS: Partial<Record<string, string>> = {
+  insurance_agencies: "Agency records in our research graph (before license-type filtering)",
+};
+
 /** Source records older than this are disclosed as stale. */
 export const STALE_RECORD_DAYS = 90;
 
@@ -210,7 +215,7 @@ export function InsuranceHomeIntelligence({
             </div>
             {headlines.map((row) => (
               <div key={row.key} className="min-w-0 bg-[#0A2540] p-5" data-metric-key={row.key}>
-                <dt className="font-semibold text-sky-200">{row.label}</dt>
+                <dt className="font-semibold text-sky-200">{HEADLINE_LABELS[row.key] ?? row.label}</dt>
                 <dd className="mt-1 break-words text-3xl font-semibold tabular-nums">{row.display}</dd>
               </div>
             ))}
