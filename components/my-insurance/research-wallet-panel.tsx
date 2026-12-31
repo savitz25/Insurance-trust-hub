@@ -299,7 +299,7 @@ export function ResearchWalletPanel() {
             <CardHeader className="pb-2">
               <CardTitle className="text-base">Saved plans</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-2">
+            <CardContent className="space-y-2" data-ph-mask>
               {!wallet.plans.length ? (
                 <p className="text-xs text-muted-foreground">No plans shortlisted</p>
               ) : (
@@ -348,7 +348,7 @@ export function ResearchWalletPanel() {
                 Doctors / facilities
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-2">
+            <CardContent className="space-y-2" data-ph-mask>
               {!wallet.doctors.length ? (
                 <p className="text-xs text-muted-foreground">None saved</p>
               ) : (
@@ -390,7 +390,7 @@ export function ResearchWalletPanel() {
                 Prescriptions
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-2">
+            <CardContent className="space-y-2" data-ph-mask>
               {!wallet.drugs.length ? (
                 <p className="text-xs text-muted-foreground">None saved</p>
               ) : (
@@ -429,7 +429,7 @@ export function ResearchWalletPanel() {
             <CardHeader className="pb-2">
               <CardTitle className="text-base">Market &amp; notes</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3 text-sm">
+            <CardContent className="space-y-3 text-sm" data-ph-mask>
               <p className="text-muted-foreground">
                 Last market:{' '}
                 <strong className="text-foreground">

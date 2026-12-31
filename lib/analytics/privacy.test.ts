@@ -9,6 +9,7 @@ import {
   sanitizeAnalyticsPath,
   sanitizeAnalyticsRequestBody,
   sanitizeAnalyticsUrl,
+  REPLAY_MASK_TEXT_SELECTOR,
   sanitizeCaptureResult,
   stripElementsChainText,
   suppressExceptionCapture,
@@ -468,4 +469,87 @@ test('sdk privacy 003 strips encoded urls and nested flag fields', () => {
     /eldercare-sensitive-query|family-sensitive-question|treatment-sensitive-search|AuthZ9x7|PwdZ9x7|alex@/.test(body),
     false,
   );
+});
+
+test('replay snapshot masks medication and plan text inside My Insurance containers', () => {
+  assert.equal(POSTHOG_INIT_CONFIG.disable_session_recording, false);
+  assert.equal(POSTHOG_INIT_CONFIG.autocapture, true);
+  assert.equal(POSTHOG_INIT_CONFIG.session_recording.maskTextSelector, REPLAY_MASK_TEXT_SELECTOR);
+
+  const read = (rel: string) => readFileSync(path.join(HERE, rel), 'utf8');
+  const basket = read('../../components/tools/prescription-drug-basket.tsx');
+  const wallet = read('../../components/my-insurance/research-wallet-panel.tsx');
+  const plans = read('../../components/my-insurance/plans-library.tsx');
+  const dashboard = read('../../components/my-insurance/my-insurance-dashboard.tsx');
+  const coverage = read('../../components/my-insurance/coverage-report.tsx');
+  const guest = read('../../components/my-insurance/guest-insurance-hq.tsx');
+  const setup = read('../../components/my-insurance/guided-plan-setup.tsx');
+
+  assert.match(basket, /<ul\b[^>]*aria-label="Prescription medications"[^>]*data-ph-mask/);
+  assert.match(basket, /Quick-add common medications[\s\S]{0,500}data-ph-mask/);
+  assert.match(wallet, /Saved plans[\s\S]{0,700}data-ph-mask[\s\S]{0,900}\{p\.name\}/);
+  assert.match(wallet, /Doctors \/ facilities[\s\S]{0,700}data-ph-mask[\s\S]{0,900}\{d\.name\}/);
+  assert.match(wallet, /Prescriptions[\s\S]{0,700}data-ph-mask[\s\S]{0,900}\{d\.name\}/);
+  assert.match(wallet, /Market &amp; notes[\s\S]{0,900}data-ph-mask[\s\S]{0,1600}wallet\.notes/);
+  assert.match(plans, /<Card\b[^>]*data-ph-mask[\s\S]{0,4000}\{plan\.label\}/);
+  assert.match(dashboard, /data-ph-mask[\s\S]{0,400}\{user\.email\}/);
+  assert.match(dashboard, /<ul\b[^>]*data-ph-mask[\s\S]{0,1200}\{item\.name\}/);
+  assert.match(coverage, /<h1\b[^>]*data-ph-mask[\s\S]{0,300}\{plan\.label\}/);
+  assert.match(coverage, /<section\b[^>]*data-ph-mask[\s\S]{0,800}\{plan\.label\}/);
+  assert.match(guest, /data-ph-mask[\s\S]{0,600}\{plan\?\.label/);
+  assert.match(guest, /<select\b[^>]*data-ph-mask[\s\S]{0,800}\{p\.label\}/);
+  assert.match(setup, /data-ph-mask[\s\S]{0,1200}suggestedLabel/);
+  assert.match(setup, /<dl\b[^>]*data-ph-mask[\s\S]{0,1200}notes\.trim\(\)/);
+
+  const medication = 'Atorvastatin 20 mg';
+  const planLabel = 'Mom Medicare Advantage plan';
+  let nextId = 1;
+  const text = (value: string) => ({ type: 3, id: nextId++, textContent: value });
+  const el = (tag: string, attributes: Record<string, string>, children: unknown[]) => ({
+    type: 2,
+    id: nextId++,
+    tagName: tag,
+    attributes,
+    childNodes: children,
+  });
+  const snapshot = {
+    type: 2,
+    data: {
+      node: el('div', {}, [
+        text('Your prescription list'),
+        el('ul', { 'data-ph-mask': '', 'aria-label': 'Prescription medications' }, [
+          el('li', {}, [
+            text(medication),
+            el('button', { 'aria-label': `Edit ${medication}` }, [text('Edit')]),
+          ]),
+        ]),
+        el('div', { 'data-ph-mask': '' }, [
+          text(planLabel),
+          text('Dr. Ada Lovelace'),
+          text('ada@example.com'),
+        ]),
+      ]),
+      initialOffset: { top: 0, left: 0 },
+    },
+  };
+
+  assert.match(JSON.stringify(snapshot), /Atorvastatin 20 mg/);
+  assert.match(JSON.stringify(snapshot), /Mom Medicare Advantage plan/);
+
+  const event = sanitizeCaptureResult({
+    event: '$snapshot',
+    properties: {
+      distinct_id: '11111111-1111-4111-8111-111111111111',
+      $pathname: '/my-insurance',
+      $current_url: 'https://www.insurancetrusthub.com/my-insurance',
+      $snapshot_data: snapshot,
+    },
+  });
+  const body = JSON.stringify(event);
+  assert.equal(body.includes(medication), false);
+  assert.equal(body.includes(planLabel), false);
+  assert.equal(body.includes('Dr. Ada Lovelace'), false);
+  assert.equal(body.includes('ada@example.com'), false);
+  assert.match(body, /Your prescription list/);
+  assert.equal(event?.event, '$snapshot');
 });

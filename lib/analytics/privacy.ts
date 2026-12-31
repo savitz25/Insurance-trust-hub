@@ -284,6 +284,112 @@ function sanitizeReplaySnapshotHrefs(node: unknown, depth = 0): void {
   }
 }
 
+/** Same selector as session_recording.maskTextSelector. Kept in sync by privacy.test.ts. */
+export const REPLAY_MASK_TEXT_SELECTOR =
+  'input, textarea, [contenteditable], [data-ph-mask], .ph-no-capture, [data-private-note], a[href^="mailto:"], form[action*="claim"], form[action*="my-insurance"]';
+
+const REPLAY_TEXT_ATTRS = new Set(['aria-label', 'title', 'alt', 'value', 'placeholder', 'label']);
+
+function replayAttributeMap(attributes: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (Array.isArray(attributes)) {
+    for (const item of attributes) {
+      if (!item || typeof item !== 'object') continue;
+      const record = item as Record<string, unknown>;
+      if (typeof record.name !== 'string') continue;
+      out[record.name.toLowerCase()] = record.value == null ? '' : String(record.value);
+    }
+    return out;
+  }
+  if (attributes && typeof attributes === 'object') {
+    for (const [key, value] of Object.entries(attributes as Record<string, unknown>)) {
+      out[key.toLowerCase()] = value == null ? '' : String(value);
+    }
+  }
+  return out;
+}
+
+function elementMatchesMaskSelector(tagName: string, attributes: unknown, selector: string): boolean {
+  const tag = tagName.toLowerCase();
+  const attrs = replayAttributeMap(attributes);
+  return selector.split(',').some((part) => {
+    const sel = part.trim();
+    if (sel === 'input' || sel === 'textarea') return tag === sel;
+    if (sel === '[contenteditable]') return Object.prototype.hasOwnProperty.call(attrs, 'contenteditable');
+    if (sel === '[data-ph-mask]') return Object.prototype.hasOwnProperty.call(attrs, 'data-ph-mask');
+    if (sel === '.ph-no-capture') return (attrs.class ?? '').split(/\s+/).includes('ph-no-capture');
+    if (sel === '[data-private-note]') return Object.prototype.hasOwnProperty.call(attrs, 'data-private-note');
+    if (sel === 'a[href^="mailto:"]') return tag === 'a' && (attrs.href ?? '').toLowerCase().startsWith('mailto:');
+    if (sel === 'form[action*="claim"]') return tag === 'form' && (attrs.action ?? '').toLowerCase().includes('claim');
+    if (sel === 'form[action*="my-insurance"]') {
+      return tag === 'form' && (attrs.action ?? '').toLowerCase().includes('my-insurance');
+    }
+    return false;
+  });
+}
+
+function maskReplayString(value: string): string {
+  return '*'.repeat(value.length);
+}
+
+function maskReplayAttributes(attributes: unknown): void {
+  if (!attributes || typeof attributes !== 'object') return;
+  if (Array.isArray(attributes)) {
+    for (const item of attributes) {
+      if (!item || typeof item !== 'object') continue;
+      const record = item as Record<string, unknown>;
+      const name = typeof record.name === 'string' ? record.name.toLowerCase() : '';
+      if (REPLAY_TEXT_ATTRS.has(name) && typeof record.value === 'string') {
+        record.value = maskReplayString(record.value);
+      }
+    }
+    return;
+  }
+  const record = attributes as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!REPLAY_TEXT_ATTRS.has(key.toLowerCase())) continue;
+    const value = record[key];
+    if (typeof value === 'string') record[key] = maskReplayString(value);
+  }
+}
+
+function isReplayElement(obj: Record<string, unknown>): boolean {
+  return typeof obj.tagName === 'string' || (obj.type === 2 && obj.attributes != null && typeof obj.attributes === 'object');
+}
+
+/**
+ * Applies maskTextSelector to an rrweb-style snapshot.
+ * Text under a matching element, including descendants, is replaced with asterisks.
+ */
+export function maskReplaySnapshotText(
+  node: unknown,
+  selector: string = REPLAY_MASK_TEXT_SELECTOR,
+  depth = 0,
+  inherited = false,
+): void {
+  if (depth > 48 || node == null || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) maskReplaySnapshotText(item, selector, depth + 1, inherited);
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+  const masked =
+    inherited ||
+    (isReplayElement(obj) &&
+      elementMatchesMaskSelector(
+        typeof obj.tagName === 'string' ? obj.tagName : 'div',
+        obj.attributes,
+        selector,
+      ));
+  if (masked) {
+    if (typeof obj.textContent === 'string') obj.textContent = maskReplayString(obj.textContent);
+    maskReplayAttributes(obj.attributes);
+  }
+  for (const value of Object.values(obj)) {
+    if (value && typeof value === 'object') maskReplaySnapshotText(value, selector, depth + 1, masked);
+  }
+}
+
 function stripForbidden(properties: Record<string, unknown>): void {
   for (const key of Object.keys(properties)) {
     if (isPosthogReservedKey(key)) continue;
@@ -340,6 +446,7 @@ export function sanitizePageviewProperties(properties: Record<string, unknown>):
       sanitizeUrlProperties(nested as Record<string, unknown>);
     }
   }
+  maskReplaySnapshotText(properties.$snapshot_data, REPLAY_MASK_TEXT_SELECTOR);
   sanitizeReplaySnapshotHrefs(properties.$snapshot_data);
   stripAutocaptureText(properties);
   sanitizeAutocaptureUrls(properties);

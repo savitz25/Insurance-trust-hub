@@ -54,7 +54,7 @@ export function ResearchSessionsPanel({
           </CardContent>
         </Card>
       ) : (
-        <ul className="divide-y rounded-2xl border bg-white shadow-sm">
+        <ul className="divide-y rounded-2xl border bg-white shadow-sm" data-ph-mask>
           {rows.map((row) => (
             <li
               key={row.id}

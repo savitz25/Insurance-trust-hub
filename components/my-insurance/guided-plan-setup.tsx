@@ -277,7 +277,7 @@ export function GuidedPlanSetup() {
       {step === 3 && (
         <section className="rounded-2xl border bg-white p-5 shadow-sm sm:p-6">
           <h2 className="text-lg font-semibold text-slate-900">Review</h2>
-          <div className="mt-4">
+          <div className="mt-4" data-ph-mask>
             <Label htmlFor="setup-label">Plan label</Label>
             <Input
               id="setup-label"
@@ -288,7 +288,7 @@ export function GuidedPlanSetup() {
             />
             <p className="mt-1 text-xs text-slate-500">Will save as: {suggestedLabel}</p>
           </div>
-          <dl className="mt-4 space-y-3 text-sm">
+          <dl className="mt-4 space-y-3 text-sm" data-ph-mask>
             <div>
               <dt className="font-medium text-slate-500">Protect focus</dt>
               <dd className="text-slate-900">

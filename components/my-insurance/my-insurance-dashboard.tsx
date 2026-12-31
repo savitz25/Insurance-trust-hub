@@ -172,7 +172,7 @@ export function MyInsuranceDashboard({ initial }: Props) {
       {/* Account strip */}
       {user ? (
         <div className="flex flex-col gap-3 rounded-2xl border border-[#E0F2FE] bg-white px-4 py-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-          <div>
+          <div data-ph-mask>
             <p className="text-sm text-slate-600">
               Signed in as <span className="font-medium text-slate-900">{user.email}</span>
             </p>
@@ -546,7 +546,7 @@ function CloudDrugBasket({
       ) : (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E0F2FE] bg-[#E0F2FE]/50 px-4 py-3">
-            <div>
+            <div data-ph-mask>
               <p className="font-medium text-slate-900">
                 {basket?.name || 'My prescriptions'}
               </p>
@@ -612,7 +612,7 @@ function CloudDrugBasket({
               </Button>
             </div>
           </div>
-          <ul className="divide-y rounded-2xl border bg-white shadow-sm">
+          <ul className="divide-y rounded-2xl border bg-white shadow-sm" data-ph-mask>
             {items.map((item) => (
               <li
                 key={item.id}

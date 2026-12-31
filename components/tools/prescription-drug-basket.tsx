@@ -421,7 +421,7 @@ export function PrescriptionDrugBasket() {
               aria-invalid={Boolean(errors.name)}
               aria-describedby={errors.name ? `${formId}-name-err` : undefined}
             />
-            <datalist id={`${formId}-suggestions`}>
+            <datalist id={`${formId}-suggestions`} data-ph-mask>
               {COMMON_MEDICATIONS.map((m) => (
                 <option key={m} value={m} />
               ))}
@@ -541,7 +541,7 @@ export function PrescriptionDrugBasket() {
             <Sparkles className="h-3.5 w-3.5 text-[#0284C7]" aria-hidden />
             Quick-add common medications
           </p>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2" data-ph-mask>
             {COMMON_MEDICATIONS.map((name) => (
               <button
                 key={name}
@@ -647,7 +647,11 @@ export function PrescriptionDrugBasket() {
             </p>
           </div>
         ) : (
-          <ul className="divide-y divide-slate-100" aria-label="Prescription medications">
+          <ul
+            className="divide-y divide-slate-100"
+            aria-label="Prescription medications"
+            data-ph-mask
+          >
             {items.map((item) => (
               <li
                 key={item.id}

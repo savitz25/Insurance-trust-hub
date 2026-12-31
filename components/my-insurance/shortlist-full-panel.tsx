@@ -35,11 +35,11 @@ export function ShortlistFullPanel({
         <h2 id="shortlist-full-title" className="text-lg font-semibold text-slate-900">
           Shortlist is full ({SHORTLIST_CAP})
         </h2>
-        <p className="mt-2 text-sm text-slate-600">
+        <p className="mt-2 text-sm text-slate-600" data-ph-mask>
           Move one to Researching or Done, replace someone, or save{' '}
           <strong>{incomingName}</strong> as Researching instead.
         </p>
-        <ul className="mt-4 space-y-2">
+        <ul className="mt-4 space-y-2" data-ph-mask>
           {shortlisted.map((p) => (
             <li
               key={p.id}

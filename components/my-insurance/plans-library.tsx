@@ -113,6 +113,7 @@ export function PlansLibrary() {
           return (
             <li key={plan.id}>
               <Card
+                data-ph-mask
                 className={cn(
                   'shadow-sm transition-colors',
                   isActive && 'border-[#0284C7]/40 ring-1 ring-[#E0F2FE]'
