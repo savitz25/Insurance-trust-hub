@@ -1,0 +1,61 @@
+-- =============================================================================
+-- ROLLBACK-ins-ask-linking-NOT-APPLIED.sql
+-- Undo script for ins-ask-linking-identity-NOT-APPLIED.sql and
+-- ins-ask-linking-gate3-NOT-APPLIED.sql.
+-- STATUS: NOT APPLIED. Do not execute against production or any shared database.
+--
+-- HARD GUARD: this script is one explicit transaction. BEGIN starts it and
+-- COMMIT ends it. The DO block aborts that transaction when any
+-- consumer_identity_links, consumed_assertions, consumer_identity_tombstones,
+-- or consumer_identity_tombstone_assertions row exists, including revoked links
+-- and account-deletion tombstones. A RAISE EXCEPTION aborts the transaction
+-- even when psql is not using ON_ERROR_STOP. Statements after the guard,
+-- including DROP statements if they are uncommented, then fail until the
+-- transaction ends, and COMMIT rolls the aborted transaction back.
+-- Do not remove the BEGIN, the DO block, or the COMMIT.
+-- Do not change consumer_identity_links(insurance_user_id) from ON DELETE RESTRICT
+-- to ON DELETE CASCADE. A tombstone is not live link state that this script may
+-- discard. Application counterpart: assertIdentityUndoAllowed in
+-- lib/my-insurance/linking/identity-undo-guard.ts.
+--
+-- The DROP statements below stay commented. They sit inside the transaction so
+-- an uncommented DROP still cannot commit after the guard raises.
+-- =============================================================================
+
+-- First executable statement. Holds every later statement in one transaction.
+BEGIN;
+
+DO $identity_undo_guard$
+DECLARE
+  v_live bigint := 0;
+  v_count bigint;
+  v_rel text;
+BEGIN
+  FOREACH v_rel IN ARRAY ARRAY[
+    'public.consumer_identity_links',
+    'public.consumed_assertions',
+    'public.consumer_identity_tombstones',
+    'public.consumer_identity_tombstone_assertions'
+  ]
+  LOOP
+    BEGIN
+      EXECUTE format('SELECT count(*) FROM %s', v_rel) INTO v_count;
+      v_live := v_live + coalesce(v_count, 0);
+    EXCEPTION
+      WHEN undefined_table THEN
+        NULL;
+    END;
+  END LOOP;
+  IF v_live > 0 THEN
+    RAISE EXCEPTION 'identity_undo_aborted: live linked or revoked rows exist';
+  END IF;
+END
+$identity_undo_guard$;
+
+-- DROP TABLE IF EXISTS public.consumer_identity_tombstone_assertions;
+-- DROP TABLE IF EXISTS public.consumed_assertions;
+-- DROP TABLE IF EXISTS public.consumer_identity_tombstones;
+-- DROP TABLE IF EXISTS public.consumer_identity_links;
+-- DROP TABLE IF EXISTS public.mth_provision_leases;
+
+COMMIT;

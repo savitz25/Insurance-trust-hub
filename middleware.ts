@@ -61,6 +61,9 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|woff2|woff|ttf|otf|xml|txt|webmanifest)$).*)',
+    // Keep /api/* on this matcher so updateSession can refresh existing sb-*
+    // cookies. Exclude specialist-identity so consume/revoke never inherit
+    // leftover Account A cookies from middleware refresh.
+    '/((?!_next/static|_next/image|favicon.ico|api/specialist-identity(?:/|$)|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|woff2|woff|ttf|otf|xml|txt|webmanifest)$).*)',
   ],
 };
