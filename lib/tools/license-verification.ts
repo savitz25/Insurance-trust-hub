@@ -69,6 +69,12 @@ const LOOKUP_URLS: Record<string, { department: string; lookupUrl: string; notes
     notes:
       'Official SBS licensee lookup. Missouri has no ITH bulk inventory; agency listings require a manual claim plus official confirmation.',
   },
+  MI: {
+    department: 'Michigan Department of Insurance and Financial Services',
+    lookupUrl: 'https://difs.state.mi.us/locators?searchtype=InsAgent',
+    notes:
+      'Official DIFS Insurance Agent Locator. Agencies and insurance companies use separate DIFS locators. This hub does not hold a current Michigan bulk roster.',
+  },
 };
 
 const NAIC_FALLBACK = 'https://content.naic.org/consumer.htm';

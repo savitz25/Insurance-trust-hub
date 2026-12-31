@@ -34,7 +34,7 @@ export function buildWashingtonInsuranceJsonLd(
         'Dated Washington Office of the Insurance Commissioner annual-report counts of insurance and risk/non-risk bearing entities. Not a live company roster and not a ranking.',
       url,
       creator: {
-        '@type': 'GovernmentOrganization',
+        '@type': 'Organization',
         name: 'Washington Office of the Insurance Commissioner',
         url: 'https://www.insurance.wa.gov/',
       },

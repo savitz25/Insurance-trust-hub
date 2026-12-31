@@ -46,7 +46,7 @@ const PIPELINE = [
   {
     verb: 'UPDATE',
     title: 'Cadence and corrections',
-    body: 'License data and profiles can change. Corrections reported by agencies or consumers are reviewed through our contact process. Public records may still lag reality.',
+    body: 'License data and profiles can change. Corrections reported by agencies or consumers are reviewed through our contact process. A correction request is not a published consumer review. Public records may still lag reality.',
   },
   {
     verb: 'YOU DECIDE',
@@ -97,6 +97,8 @@ const LIMITATIONS = [
   'Coverage Intelligence pages (county, contract, carrier) are not complete national inventories and are not official CMS tools.',
   'We do not operate a “free insurance quotes” lead marketplace; research and verification only.',
   'Seed or incomplete agency listings are never treated as verified indexable research inventory.',
+  'InsuranceTrustHub research records are not current official license status. Confirm status on the state insurance department lookup.',
+  'We do not publish consumer star ratings as license verification or as a carrier ranking.',
 ] as const;
 
 export default function MethodologyPage() {

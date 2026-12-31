@@ -49,7 +49,7 @@ export function OhioInsurancePage({ snapshot }: { snapshot: OhioInsuranceSnapsho
           Independent research · Ohio · statewide only
         </p>
         <h1 className="mt-1 break-words text-2xl font-bold text-[#0A2540] sm:text-3xl">
-          Ohio Insurance Licensing &amp; Regulatory Intelligence
+          Ohio insurance license lookup
         </h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-base">
           A source-backed view of Ohio Department of Insurance authorized legal insurers, Major
@@ -58,11 +58,37 @@ export function OhioInsurancePage({ snapshot }: { snapshot: OhioInsuranceSnapsho
           individual agent. NAIC is not NPN. Authorized is not domestic. This is not a ranking,
           recommendation, or Trust Score. Missing or search-only is not zero.
         </p>
+        <p className="mt-3 max-w-2xl rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-slate-800">
+          Mailing-list counts and the journal catalog on this page are InsuranceTrustHub research
+          extracts. They are not current license status. The Agent / Agency Locator is the live
+          official search.
+        </p>
         <p className="mt-2 text-xs text-slate-500">
           Snapshot {s.version} · fingerprint {s.fingerprint.slice(0, 12)} · authorized list retrieved{' '}
           {s.retrieved_at}
         </p>
       </header>
+
+      <section id="how-to-verify" className="mt-8 space-y-3 text-sm leading-relaxed text-slate-700">
+        <h2 className="text-lg font-semibold text-[#0A2540]">How to verify an Ohio license</h2>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li>Open the ODI Agent / Agency Locator and choose the individual agent search or the business-entity search.</li>
+          <li>Search with a last name, NPN, city, or ZIP. The locator tells you which field it requires.</li>
+          <li>Read license status and lines of authority on the official record. An Ohio license number is not an NPN unless that record says so.</li>
+          <li>Use the authorized-company list, mailing-list counts, and Administrative Actions Journal on this page as research. A mailing-list row is not proof the license is active today.</li>
+        </ol>
+        <p>
+          <Official href={s.regulators.agent_locator} label="ODI Agent / Agency Locator" />
+          {' · '}
+          <Official href={s.regulators.auth_list} label="ODI authorized company list" />
+          {' · '}
+          <Official href={s.regulators.mailing_list} label="ODI Agent/Agency Mailing Lists" />
+          {' · '}
+          <Official href={s.regulators.journal} label="ODI Administrative Actions Journal" />
+          {' · '}
+          <Official href={s.regulators.url} label="Ohio Department of Insurance" />
+        </p>
+      </section>
 
       <section aria-labelledby="hero-metrics" className="mt-8">
         <h2 id="hero-metrics" className="sr-only">

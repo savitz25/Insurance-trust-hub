@@ -7,7 +7,7 @@ import { Card, CardContent } from '@/components/ui/card';
 export const metadata: Metadata = buildMetadata({
   title: 'About Insurance Trust Hub — Independence & Verification',
   description:
-    'Learn how Insurance Trust Hub researches agencies, verifies listings, and maintains editorial independence.',
+    'InsuranceTrustHub is independent source-based insurance research in the Ask Trust Hub network. No paid placements. Research records are not current official license status.',
   path: '/about',
 });
 
@@ -16,9 +16,15 @@ export default function AboutPage() {
     <div className="container mx-auto px-4 py-10 md:py-14 max-w-3xl">
       <h1 className="section-heading">About {SITE_NAME}</h1>
       <p className="mt-4 text-lg leading-relaxed text-muted-foreground">
-        {SITE_NAME} is an independent research directory. We help consumers research licensed
-        insurance agencies and agents, re-check DOI / NAIC pathways, and use educational tools — we
-        do not sell insurance policies or accept paid placements for ranking.
+        {SITE_NAME} is an independent research directory in the Ask Trust Hub network under common
+        ownership. Editorial research and listing order are separate. We help consumers research
+        public license records, re-check state department and NAIC pathways, and use educational
+        tools. We do not sell insurance policies, and we do not accept paid placements for ranking.
+      </p>
+      <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
+        A page on this site is a research record built from attributable public sources. It is not
+        current official license status, a consumer-review score, or an endorsement of an agency or
+        carrier.
       </p>
       <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
         Full methodology (sources, verification, limits) lives on{' '}
@@ -68,8 +74,8 @@ export default function AboutPage() {
             },
             {
               step: '3',
-              title: 'Review moderation',
-              text: 'User-submitted reviews are screened for spam, profanity, and obvious conflicts of interest before publication.',
+              title: 'Source records, not consumer ratings',
+              text: 'Public pages describe regulator and other attributable public sources. We do not publish consumer star ratings as license verification or as a ranking of agencies or carriers.',
             },
             {
               step: '4',
@@ -99,9 +105,8 @@ export default function AboutPage() {
         </h2>
         <ul className="mt-4 space-y-2 text-muted-foreground leading-relaxed list-disc pl-5">
           <li>State insurance department public license databases</li>
-          <li>Agency-submitted profile information and voluntary updates</li>
-          <li>Moderated consumer reviews submitted through our website</li>
-          <li>Industry reference data for educational premium range estimates</li>
+          <li>Agency-submitted profile information and voluntary updates, checked against official records before a public profile</li>
+          <li>Educational tools that label their assumptions. A calculator result is not a premium, a quote, or a carrier ranking.</li>
           <li>NAIC and state regulatory publications for destination guides</li>
         </ul>
       </section>

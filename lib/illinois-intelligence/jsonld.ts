@@ -33,7 +33,7 @@ export function buildIllinoisInsuranceJsonLd(
         "Official Illinois Department of Insurance Director's Orders application search-index rows. An order is not a conviction, not a unique company, and not a complaint.",
       url,
       creator: {
-        '@type': 'GovernmentOrganization',
+        '@type': 'Organization',
         name: 'Illinois Department of Insurance',
         url: 'https://idoi.illinois.gov/',
       },

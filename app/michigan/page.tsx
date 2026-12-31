@@ -34,9 +34,21 @@ export default async function MichiganInsurancePage({ searchParams }: Props) {
     <nav aria-label="Breadcrumb" className="mb-4 text-sm"><Link href="/" className="text-sky-700 underline">Home</Link><span aria-hidden="true"> / </span>Michigan research</nav>
     <header>
       <p className="text-xs font-semibold uppercase tracking-wider text-sky-700">Michigan · statewide DIFS evidence</p>
-      <h1 className="mt-2 text-3xl font-bold text-[#0A2540]">Michigan insurance licensing and regulatory evidence</h1>
+      <h1 className="mt-2 text-3xl font-bold text-[#0A2540]">Michigan insurance license lookup</h1>
       <p className="mt-3 max-w-3xl text-slate-700">The Michigan Department of Insurance and Financial Services (DIFS) verifies insurers, licensed agency businesses, individual producers and appointments through separate live locators. An insurer is a legal company; an agency is a producer business; an individual producer is a person. An appointment is a relationship with an insurer, not a license.</p>
+      <p className="mt-3 max-w-3xl rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-slate-800">InsuranceTrustHub research on this page is a bounded index of DIFS decisions and examinations. It is not current license status. DIFS says locator information updates in real time and can serve as proof of licensure. This hub has no current Michigan bulk roster.</p>
     </header>
+
+    <section id="how-to-verify" className="mt-8">
+      <h2 className="text-2xl font-semibold text-[#0A2540]">How to verify a Michigan license</h2>
+      <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-slate-700">
+        <li>Choose the locator that matches the record: insurance company, agency, or individual agent. Those are different searches.</li>
+        <li>Search the live DIFS locator by name, Michigan System ID, or the identifier the locator asks for.</li>
+        <li>Read the status, Michigan authority, and lines on that official record. An appointment is a separate insurer relationship, not the license itself.</li>
+        <li>Use the decision and exam indexes on this page only as research. A missing row here does not mean the person or firm is unlicensed.</li>
+      </ol>
+      <p className="mt-3 text-sm">{official(DIFS_SOURCES.insurer, 'DIFS Insurance Entity Locator')} · {official(DIFS_SOURCES.agency, 'DIFS Insurance Agency Locator')} · {official(DIFS_SOURCES.producer, 'DIFS Insurance Agent Locator')} · {official(DIFS_SOURCES.complaints, 'File an insurance complaint')} · {official(DIFS_SOURCES.complaintStatistics, 'Company complaint statistics')}</p>
+    </section>
 
     <section aria-label="Evidence summary" className="mt-8 grid gap-3 sm:grid-cols-3">
       <div className="rounded-xl border border-slate-200 bg-white p-5"><strong className="text-3xl text-[#0A2540]">{f(decisions.rows.length)}</strong><p className="mt-1 text-sm">Explicitly insurance-labeled DIFS final-decision index entries, 2022–2026</p></div>

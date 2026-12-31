@@ -148,8 +148,9 @@ export function LicenseVerificationTool() {
               Search agents already listed here
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-600">
-              Browse our directory first if you want reviewed, listed agencies — then still verify
-              their license on the official state site (Path A).
+              A directory row is an InsuranceTrustHub research record. It is not current official
+              license status. Search here if you want a listed record, then still verify the license
+              on the official state site (Path A).
             </p>
           </div>
         </div>

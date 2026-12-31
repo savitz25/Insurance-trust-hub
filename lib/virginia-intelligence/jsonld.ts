@@ -37,7 +37,7 @@ export function buildVirginiaInsuranceJsonLd(
       description: `Dated Virginia Bureau of Insurance 2025 Insurance Company Statistical Report company-level observations (${snapshot.statistical_report.distinct_naic} distinct NAIC), year ended 2025-12-31, reported as of 2026-06-01. Not a live authorized-insurer roster and not a ranking.`,
       url,
       creator: {
-        '@type': 'GovernmentOrganization',
+        '@type': 'Organization',
         name: 'Virginia State Corporation Commission Bureau of Insurance',
         url: 'https://www.scc.virginia.gov/',
       },

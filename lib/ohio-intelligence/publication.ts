@@ -2,9 +2,9 @@ export const OHIO_INTELLIGENCE_GATE = {
   path: '/ohio',
   robotsIndex: true,
   sitemap: true,
-  title: 'Ohio Insurance Licensing & Regulatory Intelligence | InsuranceTrustHub',
+  title: 'Ohio Insurance License Lookup',
   description:
-    'Research Ohio Department of Insurance authorized companies by NAIC, Major Lines business-entity mailing lists, and the Administrative Actions Journal. ODI is the regulator. A legal insurer is not an agency. An agency is not an agent. Independent research. Not a ranking or Trust Score.',
+    'Look up an Ohio insurance agent or agency on the official ODI Agent / Agency Locator. InsuranceTrustHub records are research extracts, not current license status. ODI is the regulator. Not a ranking or Trust Score.',
 } as const;
 
 export const OH_STATE_INTEL_VERSION = 'insurance-oh-state-intel-v1' as const;

@@ -34,7 +34,7 @@ export function buildCaliforniaInsuranceJsonLd(
         'Official DMHC Office of Enforcement action rows from the CHHS datastore. Coverage is Knox-Keene / DMHC, not the complete California insurer universe.',
       url,
       creator: {
-        '@type': 'GovernmentOrganization',
+        '@type': 'Organization',
         name: 'Department of Managed Health Care',
         url: 'https://www.dmhc.ca.gov/',
       },

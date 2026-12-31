@@ -31,7 +31,7 @@ export function buildMinnesotaInsuranceJsonLd(snapshot: MinnesotaInsuranceSnapsh
       description:
         'Capability record for Commerce Insurance Division license lookup, CARDS enforcement and financial documents, SERFF filing access and complaint intake. Company, agency and producer bulk rosters were not acquired. No combined Minnesota insurance total. No Trust Score.',
       url,
-      creator: { '@type': 'GovernmentOrganization', name: s.regulator.name, url: s.regulator.home_url },
+      creator: { '@type': 'Organization', name: s.regulator.name, url: s.regulator.home_url },
       isAccessibleForFree: true,
       variableMeasured: [
         'Company, agency and producer verification are search-only',
