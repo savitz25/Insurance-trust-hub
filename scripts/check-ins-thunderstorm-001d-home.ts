@@ -118,4 +118,12 @@ for (const [href, label] of [["/ask", "Ask"], ["/tools/marketplace-plan-research
 const navbar = src("components/navbar.tsx");
 ok(navbar.includes("{INSURANCE_HEADER_NAV.map((item) => (") && navbar.includes("const PRIMARY_NAV = INSURANCE_HEADER_NAV.filter"), "header and mobile menu both read INSURANCE_HEADER_NAV");
 
+// C6 item 2: /research keeps the directory link the old homepage carried.
+ok(
+  research.includes('<Link href="/directory" data-intel-event="insurance_intel_research_agency"') &&
+    research.includes("Search public directory listings →"),
+  "/research links to /directory like the old homepage",
+);
+ok(research.includes('<a href="#states"'), "/research keeps the #states anchor link");
+
 console.log(`INS-THUNDERSTORM-001D-HOME PASS ${n} checks`);

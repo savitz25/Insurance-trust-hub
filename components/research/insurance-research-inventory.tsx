@@ -183,6 +183,7 @@ export function InsuranceResearchInventory({
             <a href="#inventory" className="inline-flex min-h-11 items-center hover:underline">Full evidence inventory</a>
             <a href="#states" className="inline-flex min-h-11 items-center hover:underline">State coverage &amp; source dates</a>
             <Link href="/methodology" className="inline-flex min-h-11 items-center hover:underline">Methodology</Link>
+            <Link href="/directory" data-intel-event="insurance_intel_research_agency" className="inline-flex min-h-11 items-center hover:underline">Search public directory listings →</Link>
           </div>
         </div>
       </section>
