@@ -285,8 +285,7 @@ function sanitizeReplaySnapshotHrefs(node: unknown, depth = 0): void {
 }
 
 /** Same selector as session_recording.maskTextSelector. Kept in sync by privacy.test.ts. */
-export const REPLAY_MASK_TEXT_SELECTOR =
-  'input, textarea, [contenteditable], [data-ph-mask], .ph-no-capture, [data-private-note], a[href^="mailto:"], form[action*="claim"], form[action*="my-insurance"]';
+export const REPLAY_MASK_TEXT_SELECTOR = '*';
 
 const REPLAY_TEXT_ATTRS = new Set(['aria-label', 'title', 'alt', 'value', 'placeholder', 'label']);
 
@@ -314,6 +313,7 @@ function elementMatchesMaskSelector(tagName: string, attributes: unknown, select
   const attrs = replayAttributeMap(attributes);
   return selector.split(',').some((part) => {
     const sel = part.trim();
+    if (sel === '*') return true;
     if (sel === 'input' || sel === 'textarea') return tag === sel;
     if (sel === '[contenteditable]') return Object.prototype.hasOwnProperty.call(attrs, 'contenteditable');
     if (sel === '[data-ph-mask]') return Object.prototype.hasOwnProperty.call(attrs, 'data-ph-mask');
@@ -357,9 +357,14 @@ function isReplayElement(obj: Record<string, unknown>): boolean {
   return typeof obj.tagName === 'string' || (obj.type === 2 && obj.attributes != null && typeof obj.attributes === 'object');
 }
 
+function selectorMasksAllText(selector: string): boolean {
+  return selector.split(',').some((part) => part.trim() === '*');
+}
+
 /**
  * Applies maskTextSelector to an rrweb-style snapshot.
- * Text under a matching element, including descendants, is replaced with asterisks.
+ * '*' masks every text node, later mutation, and text attribute.
+ * A narrower selector masks that element and its descendants.
  */
 export function maskReplaySnapshotText(
   node: unknown,
@@ -368,12 +373,14 @@ export function maskReplaySnapshotText(
   inherited = false,
 ): void {
   if (depth > 48 || node == null || typeof node !== 'object') return;
+  const maskAll = selectorMasksAllText(selector);
   if (Array.isArray(node)) {
-    for (const item of node) maskReplaySnapshotText(item, selector, depth + 1, inherited);
+    for (const item of node) maskReplaySnapshotText(item, selector, depth + 1, inherited || maskAll);
     return;
   }
   const obj = node as Record<string, unknown>;
   const masked =
+    maskAll ||
     inherited ||
     (isReplayElement(obj) &&
       elementMatchesMaskSelector(
@@ -384,6 +391,15 @@ export function maskReplaySnapshotText(
   if (masked) {
     if (typeof obj.textContent === 'string') obj.textContent = maskReplayString(obj.textContent);
     maskReplayAttributes(obj.attributes);
+    if (
+      typeof obj.value === 'string' &&
+      typeof obj.id === 'number' &&
+      obj.name == null &&
+      typeof obj.tagName !== 'string' &&
+      obj.textContent == null
+    ) {
+      obj.value = maskReplayString(obj.value);
+    }
   }
   for (const value of Object.values(obj)) {
     if (value && typeof value === 'object') maskReplaySnapshotText(value, selector, depth + 1, masked);

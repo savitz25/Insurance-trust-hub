@@ -177,8 +177,8 @@ test('session recording stays on with Move-matching input masks', () => {
   assert.match(source, /respect_dnt:\s*posthogHonorsPrivacySignals\(\)/);
   assert.match(source, /input\[type="password"\]/);
   assert.match(source, /autocomplete="cc-number"/);
-  assert.match(source, /data-private-note/);
-  assert.match(source, /a\[href\^="mailto:"\]/);
+  assert.equal(POSTHOG_INIT_CONFIG.session_recording.maskTextSelector, '*');
+  assert.match(source, /maskTextSelector:\s*'\*'/);
 });
 
 test('exception properties can still be stripped by the sanitizer', () => {
@@ -550,6 +550,59 @@ test('replay snapshot masks medication and plan text inside My Insurance contain
   assert.equal(body.includes(planLabel), false);
   assert.equal(body.includes('Dr. Ada Lovelace'), false);
   assert.equal(body.includes('ada@example.com'), false);
-  assert.match(body, /Your prescription list/);
+  assert.equal(body.includes('Your prescription list'), false);
+  assert.equal(event?.event, '$snapshot');
+});
+
+test('replay page changes after load mask drug status and plan toasts', () => {
+  assert.equal(POSTHOG_INIT_CONFIG.session_recording.maskTextSelector, '*');
+  assert.equal(POSTHOG_INIT_CONFIG.session_recording.maskAllInputs, true);
+  const status = 'Added Atorvastatin 20 mg to your list';
+  const toast = 'Active plan: Mom Medicare Advantage plan';
+  const snapshot = {
+    type: 3,
+    data: {
+      source: 0,
+      texts: [],
+      attributes: [],
+      removes: [],
+      adds: [
+        {
+          parentId: 4,
+          nextId: null,
+          node: { type: 3, id: 51, textContent: status },
+        },
+        {
+          parentId: 1,
+          nextId: null,
+          node: {
+            type: 2,
+            id: 60,
+            tagName: 'div',
+            attributes: { class: 'toaster', role: 'status' },
+            childNodes: [{ type: 3, id: 61, textContent: toast }],
+          },
+        },
+      ],
+    },
+  };
+
+  assert.match(JSON.stringify(snapshot), /Atorvastatin 20 mg/);
+  assert.match(JSON.stringify(snapshot), /Mom Medicare Advantage plan/);
+
+  const event = sanitizeCaptureResult({
+    event: '$snapshot',
+    properties: {
+      distinct_id: '11111111-1111-4111-8111-111111111111',
+      $pathname: '/tools/prescription-drug-list',
+      $current_url: 'https://www.insurancetrusthub.com/tools/prescription-drug-list',
+      $snapshot_data: snapshot,
+    },
+  });
+  const body = JSON.stringify(event);
+  assert.equal(body.includes(status), false);
+  assert.equal(body.includes(toast), false);
+  assert.equal(body.includes('Atorvastatin 20 mg'), false);
+  assert.equal(body.includes('Mom Medicare Advantage plan'), false);
   assert.equal(event?.event, '$snapshot');
 });

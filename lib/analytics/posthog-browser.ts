@@ -17,8 +17,9 @@ import { TRUSTHUB_HUB } from './trusthub-events';
  * Live collection matching Move PR #282. No consent popup and no survey popup.
  * Page views are sent by PosthogPageviews on App Router pathname changes,
  * so capture_pageview stays false and URLs are sanitized once.
- * Session recording stays on. maskAllInputs covers typed fields. Password,
- * file, hidden, and payment-style inputs are blocked.
+ * Session recording stays on. maskTextSelector '*' masks replay text,
+ * including later page changes, toasts, and portals. maskAllInputs covers
+ * typed fields. Password, file, hidden, and payment-style inputs are blocked.
  */
 export const POSTHOG_INIT_CONFIG = {
   person_profiles: 'identified_only',
@@ -40,8 +41,7 @@ export const POSTHOG_INIT_CONFIG = {
       url: true,
       textarea: true,
     },
-    maskTextSelector:
-      'input, textarea, [contenteditable], [data-ph-mask], .ph-no-capture, [data-private-note], a[href^="mailto:"], form[action*="claim"], form[action*="my-insurance"]',
+    maskTextSelector: '*',
     blockSelector:
       'input[type="password"], input[type="file"], input[type="hidden"], input[autocomplete="cc-number"], input[autocomplete="cc-csc"], input[autocomplete="cc-exp"], input[name*="card"], input[name*="cvv"], input[name*="cvc"]',
   },
