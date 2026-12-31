@@ -129,7 +129,8 @@ assert(
 );
 assert(brandIsLegalInsurer() === false, "brand ≠ legal insurer");
 
-const page = src("components/home/insurance-home-intelligence.tsx");
+// INS-THUNDERSTORM-001D-HOME: the inventory moved from the homepage to /research.
+const page = src("components/home/insurance-home-intelligence.tsx") + src("components/research/insurance-research-inventory.tsx");
 const homepageModel = src("lib/metrics/insurance-home-evidence-inventory.ts");
 const zip = src("components/zip-search.tsx");
 const pwa = src("components/pwa/insurance-pwa-provider.tsx");

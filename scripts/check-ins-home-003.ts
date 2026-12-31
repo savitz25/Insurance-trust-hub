@@ -146,7 +146,9 @@ assert(brandIsLegalInsurer() === false, "brand ≠ legal insurer");
 const page = readFileSync(
   join(root, "components/home/insurance-home-intelligence.tsx"),
   "utf8",
-);
+) +
+  // INS-THUNDERSTORM-001D-HOME: the inventory moved from the homepage to /research.
+  readFileSync(join(root, "components/research/insurance-research-inventory.tsx"), "utf8");
 const homepageModel = readFileSync(
   join(root, "lib/metrics/insurance-home-evidence-inventory.ts"),
   "utf8",
