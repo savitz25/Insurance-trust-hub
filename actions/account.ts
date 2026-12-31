@@ -9,6 +9,10 @@ import { countFromResult } from '@/lib/my-insurance/account-activity';
 import { assertCallerId, callerOwnedRows, firstExportReadError } from '@/lib/my-insurance/account-data';
 import { MY_INSURANCE_PATH } from '@/lib/my-insurance/constants';
 import { cloudWriteDecision } from '@/lib/my-insurance/account-upload';
+import {
+  deleteLinkedConsumerAccount,
+  type LinkedDeletionAdmin,
+} from '@/lib/my-insurance/linking/linked-account-deletion';
 
 function bindAccountAction(
   userId: string,
@@ -117,47 +121,21 @@ export async function deleteAccountAction(expectedAccountId?: string | null) {
   if (!bound.ok) throw new Error(bound.error);
   let admin;
   try {
-    admin = createAdminClient() as unknown as {
-      from: (table: string) => {
-        delete: () => {
-          eq: (column: string, value: string) => Promise<{ error: { message?: string } | null }>;
-          in: (column: string, values: string[]) => Promise<{ error: { message?: string } | null }>;
-        };
-        select: (columns: string) => {
-          eq: (
-            column: string,
-            value: string,
-          ) => Promise<{ data: Array<{ id: string }> | null; error: { message?: string } | null }>;
-        };
-      };
-      auth: { admin: { deleteUser: (id: string) => Promise<{ error: { message?: string } | null }> } };
-    };
+    admin = createAdminClient();
   } catch {
     throw new Error('Account deletion unavailable');
   }
 
-  const baskets = await admin.from('drug_baskets').select('id').eq('user_id', userId);
-  const basketIds = (baskets.data ?? []).map((row) => row.id);
-  if (basketIds.length > 0) {
-    const items = await admin.from('drug_basket_items').delete().in('basket_id', basketIds);
-    if (items.error) throw new Error(items.error.message ?? 'delete_failed');
-  }
-
-  const deleteErrors = await Promise.all([
-    admin.from('saved_providers').delete().eq('user_id', userId),
-    admin.from('drug_baskets').delete().eq('user_id', userId),
-    admin.from('saved_calculator_results').delete().eq('user_id', userId),
-    admin.from('provider_comparisons').delete().eq('user_id', userId),
-    admin.from('insurance_research_wallets').delete().eq('user_id', userId),
-    admin.from('research_sessions').delete().eq('user_id', userId),
-    admin.from('reviews').delete().eq('user_id', userId),
-    admin.from('insurance_user_profiles').delete().eq('id', userId),
-  ]);
-  const firstDeleteError = deleteErrors.find((r) => r.error)?.error;
-  if (firstDeleteError) throw new Error(firstDeleteError.message ?? 'delete_failed');
-
-  const { error } = await admin.auth.admin.deleteUser(userId);
-  if (error) throw new Error(error.message);
+  // Saved-row FKs on auth.users cascade. The specialist-identity FK does not:
+  // consumer_identity_links.insurance_user_id is ON DELETE RESTRICT and must stay
+  // that way. deleteLinkedConsumerAccount tombstones the link before deleteUser.
+  // SQL drafts supabase/drafts/ins-ask-linking-*-NOT-APPLIED.sql must be applied
+  // before this PR merges. This file does not apply them.
+  await deleteLinkedConsumerAccount(
+    admin as unknown as LinkedDeletionAdmin,
+    userId,
+    new Date().toISOString(),
+  );
 
   const supabase = await createClient();
   await supabase.auth.signOut();
