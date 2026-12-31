@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  analyticsDistinctId,
   isReplayEvent,
   sanitizeAnalyticsPath,
   sanitizeAnalyticsRequestBody,
@@ -12,8 +13,16 @@ import {
   stripElementsChainText,
   suppressExceptionCapture,
 } from './privacy';
-import { analyticsBrowserOptOut, shouldEnablePosthog } from './environment';
-import { pageviewDedupeKey } from './trusthub';
+import {
+  isPosthogAdminPath,
+  isPosthogAuthPath,
+  posthogHonorsPrivacySignals,
+  privacySignalBlocksPosthog,
+  shouldEnablePosthog,
+} from './environment';
+import { POSTHOG_INIT_CONFIG } from './posthog-browser';
+import { TRUSTHUB_HUB } from './trusthub-events';
+import { pageviewDedupeKey, syncPosthogIdentity } from './trusthub';
 
 test('URL sanitizer strips q and other free-text params from page URLs', () => {
   const current = sanitizeAnalyticsUrl(
@@ -151,17 +160,27 @@ test('directory beacon re-reports a new search with the same count and state', (
   assert.equal(payload.includes('searchKey'), false);
 });
 
-test('session replay payloads are dropped and the browser client disables replay', () => {
+test('session recording stays on with Move-matching input masks', () => {
   assert.equal(isReplayEvent('$snapshot'), true);
   assert.equal(isReplayEvent('$pageview'), false);
+  assert.equal(POSTHOG_INIT_CONFIG.disable_session_recording, false);
+  assert.equal(POSTHOG_INIT_CONFIG.autocapture, true);
+  assert.equal(POSTHOG_INIT_CONFIG.person_profiles, 'identified_only');
+  assert.equal(POSTHOG_INIT_CONFIG.disable_surveys, true);
+  assert.equal(POSTHOG_INIT_CONFIG.session_recording.maskAllInputs, true);
+  assert.equal(POSTHOG_INIT_CONFIG.session_recording.maskInputOptions.password, true);
+  assert.equal(POSTHOG_INIT_CONFIG.session_recording.maskInputOptions.email, true);
   const source = readFileSync(path.join(HERE, 'posthog-browser.ts'), 'utf8');
-  assert.match(source, /disable_session_recording:\s*true/);
-  assert.match(source, /mask_all_text:\s*true/);
+  assert.match(source, /disable_session_recording:\s*false/);
   assert.match(source, /maskAllInputs:\s*true/);
-  assert.match(source, /isReplayEvent\(event\.event\)\) return null/);
+  assert.match(source, /respect_dnt:\s*posthogHonorsPrivacySignals\(\)/);
+  assert.match(source, /input\[type="password"\]/);
+  assert.match(source, /autocomplete="cc-number"/);
+  assert.match(source, /data-private-note/);
+  assert.match(source, /a\[href\^="mailto:"\]/);
 });
 
-test('no $exception events are sent', () => {
+test('exception properties can still be stripped by the sanitizer', () => {
   const dropped = suppressExceptionCapture({
     event: '$exception',
     properties: {
@@ -177,41 +196,24 @@ test('no $exception events are sent', () => {
   });
   assert.equal(pageview?.event, '$pageview');
   assert.equal(pageview?.properties && '$exception_list' in pageview.properties, false);
-
-  const source = readFileSync(path.join(HERE, 'posthog-browser.ts'), 'utf8');
-  assert.match(source, /capture_exceptions:\s*false/);
-  assert.match(source, /suppressExceptionCapture\(event\)/);
-  assert.match(source, /respect_dnt:\s*true/);
-  assert.match(source, /capture_copied_text:\s*false/);
-  assert.match(source, /capture_value_css_selector_allowlist:\s*\[\]/);
-  assert.match(source, /disable_session_recording:\s*true/);
 });
 
-test('Do Not Track or blocked cookies opt out of analytics', () => {
-  const previous = globalThis.navigator;
+test('GPC and DNT are ignored unless the Founder sets honor', () => {
+  const signals = process.env.NEXT_PUBLIC_POSTHOG_PRIVACY_SIGNALS;
   try {
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { doNotTrack: '1', cookieEnabled: true },
-    });
-    assert.equal(analyticsBrowserOptOut(), true);
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { doNotTrack: '0', cookieEnabled: false },
-    });
-    assert.equal(analyticsBrowserOptOut(), true);
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { doNotTrack: '0', cookieEnabled: true },
-    });
-    assert.equal(analyticsBrowserOptOut(), false);
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { doNotTrack: '0', cookieEnabled: true, globalPrivacyControl: true },
-    });
-    assert.equal(analyticsBrowserOptOut(), true);
+    delete process.env.NEXT_PUBLIC_POSTHOG_PRIVACY_SIGNALS;
+    assert.equal(posthogHonorsPrivacySignals(), false);
+    assert.equal(privacySignalBlocksPosthog({ gpc: true, dnt: '1' }), false);
+    process.env.NEXT_PUBLIC_POSTHOG_PRIVACY_SIGNALS = 'honor ';
+    assert.equal(posthogHonorsPrivacySignals(), false);
+    process.env.NEXT_PUBLIC_POSTHOG_PRIVACY_SIGNALS = 'honor';
+    assert.equal(privacySignalBlocksPosthog({ gpc: true, dnt: null }), true);
+    assert.equal(privacySignalBlocksPosthog({ gpc: false, dnt: '1' }), true);
+    assert.equal(privacySignalBlocksPosthog({ gpc: false, dnt: 'yes' }), true);
+    assert.equal(privacySignalBlocksPosthog({ gpc: false, dnt: '0' }), false);
   } finally {
-    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: previous });
+    if (signals === undefined) delete process.env.NEXT_PUBLIC_POSTHOG_PRIVACY_SIGNALS;
+    else process.env.NEXT_PUBLIC_POSTHOG_PRIVACY_SIGNALS = signals;
   }
 });
 
@@ -305,41 +307,92 @@ test('short authentication codes are stripped from the current url', () => {
   assert.equal(event?.properties?.$geoip_disable, true);
 });
 
-test('a project key alone does not enable product analytics', () => {
+test('production key plus host enable PostHog without an activation latch', () => {
   const saved = {
     key: process.env.NEXT_PUBLIC_POSTHOG_KEY,
-    debug: process.env.NEXT_PUBLIC_POSTHOG_DEBUG,
+    host: process.env.NEXT_PUBLIC_POSTHOG_HOST,
     activation: process.env.NEXT_PUBLIC_POSTHOG_ACTIVATION,
     vercel: process.env.VERCEL_ENV,
     next: process.env.NEXT_PUBLIC_VERCEL_ENV,
+    signals: process.env.NEXT_PUBLIC_POSTHOG_PRIVACY_SIGNALS,
   };
   try {
-    process.env.NEXT_PUBLIC_POSTHOG_KEY = 'phc_test';
-    process.env.VERCEL_ENV = 'production';
-    process.env.NEXT_PUBLIC_VERCEL_ENV = 'production';
-    delete process.env.NEXT_PUBLIC_POSTHOG_DEBUG;
     delete process.env.NEXT_PUBLIC_POSTHOG_ACTIVATION;
+    delete process.env.NEXT_PUBLIC_POSTHOG_PRIVACY_SIGNALS;
+    process.env.NEXT_PUBLIC_POSTHOG_KEY = 'phc_test';
+    process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://collector.invalid';
+    process.env.NEXT_PUBLIC_VERCEL_ENV = 'preview';
     assert.equal(shouldEnablePosthog(), false);
-    process.env.NEXT_PUBLIC_POSTHOG_ACTIVATION = 'enabled';
+    process.env.NEXT_PUBLIC_VERCEL_ENV = 'production';
+    delete process.env.NEXT_PUBLIC_POSTHOG_HOST;
+    assert.equal(shouldEnablePosthog(), false);
+    process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://collector.invalid';
+    delete process.env.NEXT_PUBLIC_POSTHOG_KEY;
+    assert.equal(shouldEnablePosthog(), false);
+    process.env.NEXT_PUBLIC_POSTHOG_KEY = 'phc_test';
+    process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_legacy';
     assert.equal(shouldEnablePosthog(), true);
-    process.env.NEXT_PUBLIC_POSTHOG_ACTIVATION = ' true ';
-    assert.equal(shouldEnablePosthog(), false);
-    for (const activation of [' enabled', 'enabled ', '\tenabled\n', 'ENABLED', 'Enabled', '1']) {
-      process.env.NEXT_PUBLIC_POSTHOG_ACTIVATION = activation;
-      assert.equal(shouldEnablePosthog(), false, JSON.stringify(activation));
-    }
   } finally {
+    delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN;
     for (const [name, value] of [
       ['NEXT_PUBLIC_POSTHOG_KEY', saved.key],
-      ['NEXT_PUBLIC_POSTHOG_DEBUG', saved.debug],
+      ['NEXT_PUBLIC_POSTHOG_HOST', saved.host],
       ['NEXT_PUBLIC_POSTHOG_ACTIVATION', saved.activation],
       ['VERCEL_ENV', saved.vercel],
       ['NEXT_PUBLIC_VERCEL_ENV', saved.next],
+      ['NEXT_PUBLIC_POSTHOG_PRIVACY_SIGNALS', saved.signals],
     ] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
   }
+});
+
+test('hub super property is insurance and identify uses an opaque id only', () => {
+  assert.equal(TRUSTHUB_HUB, 'insurance');
+  const accountId = '11111111-1111-4111-8111-111111111111';
+  const calls: string[] = [];
+  let identified = false;
+  const client = {
+    identify(id: string, props?: Record<string, string>) {
+      identified = true;
+      calls.push(`identify:${id}:${JSON.stringify(props)}`);
+    },
+    reset() {
+      identified = false;
+      calls.push('reset');
+    },
+    _isIdentified() {
+      return identified;
+    },
+  };
+  assert.equal(syncPosthogIdentity(client, accountId), 'identified');
+  assert.deepEqual(calls, [`identify:${accountId}:${JSON.stringify({ hub: 'insurance' })}`]);
+  assert.equal(syncPosthogIdentity(client, null), 'reset');
+  assert.equal(syncPosthogIdentity(client, null), 'skipped');
+  assert.equal(syncPosthogIdentity(client, 'person@example.com'), 'skipped');
+  assert.equal(analyticsDistinctId('person@example.com'), null);
+  assert.equal(analyticsDistinctId(accountId), accountId);
+});
+
+test('admin and auth callback paths are excluded', () => {
+  assert.equal(isPosthogAdminPath('/admin'), true);
+  assert.equal(isPosthogAdminPath('/admin/users'), true);
+  assert.equal(isPosthogAdminPath('/administrator'), false);
+  assert.equal(isPosthogAuthPath('/auth/callback'), true);
+  assert.equal(isPosthogAuthPath('/auth/confirm'), true);
+  assert.equal(isPosthogAuthPath('/auth/network-handoff'), true);
+  assert.equal(isPosthogAuthPath('/api/auth/magic-link'), true);
+  assert.equal(isPosthogAuthPath('/api/specialist-identity/consume'), true);
+  assert.equal(isPosthogAuthPath('/my-insurance'), false);
+  const source = readFileSync(path.join(HERE, '../../app/api/analytics/identity/route.ts'), 'utf8');
+  assert.match(source, /Cache-Control': 'no-store'/);
+  assert.match(source, /analyticsDistinctId/);
+  const privacy = readFileSync(path.join(HERE, '../../app/privacy/page.tsx'), 'utf8');
+  assert.match(privacy, /session recording/i);
+  assert.match(privacy, /opaque account identifier/);
+  assert.match(privacy, /Do Not Track and Global Privacy\s+Control are ignored/);
+  assert.equal(privacy.includes('A project key alone does not start tracking'), false);
 });
 
 test('sdk privacy 002 strips auth properties, adversarial urls, and private attributes', () => {

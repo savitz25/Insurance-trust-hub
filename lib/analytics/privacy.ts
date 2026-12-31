@@ -3,6 +3,19 @@
  * Raw search text never leaves the browser. URL fields are sanitized in before_send.
  */
 
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isOpaqueTrustHubId(value: string): boolean {
+  return UUID.test(value.trim());
+}
+
+/** Account id only. Email and other identifiers stay off the analytics response. */
+export function analyticsDistinctId(userId: string | null | undefined): string | null {
+  if (typeof userId !== 'string' || !isOpaqueTrustHubId(userId)) return null;
+  return userId;
+}
+
 export const FREE_TEXT_QUERY_KEYS = [
   'q',
   'query',

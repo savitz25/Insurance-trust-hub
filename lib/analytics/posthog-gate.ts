@@ -29,5 +29,9 @@ export function createPosthogClientGate<T>(load: () => Promise<T | null>) {
     inflight = null;
   }
 
-  return { get, reset };
+  function peek(): T | null {
+    return client;
+  }
+
+  return { get, reset, peek };
 }
