@@ -159,6 +159,9 @@ test("an unlinked account deletes without a tombstone", () => {
 test("identity drafts keep ON DELETE RESTRICT and the gate 3 tombstone has no auth.users foreign key", () => {
   const identity = executableSql(readRepo("supabase/drafts/ins-ask-linking-identity-NOT-APPLIED.sql"));
   const gate = executableSql(readRepo("supabase/drafts/ins-ask-linking-gate3-NOT-APPLIED.sql"));
+  assert.match(identity, /to_regclass\('public\.network_auth_handoffs'\) IS NOT NULL/);
+  assert.match(identity, /RAISE NOTICE 'public\.network_auth_handoffs absent/);
+  assert.doesNotMatch(identity, /consume_network_auth_handoff/);
   assert.match(identity, /consumer_identity_links_insurance_user_id_fkey/);
   assert.match(identity, /ON DELETE RESTRICT/);
   assert.doesNotMatch(identity, /on\s+delete\s+cascade/i);
@@ -207,6 +210,8 @@ test("legacy identity undo aborts when any live or revoked identity row exists",
   assert.match(sql, /HARD GUARD/);
   assert.match(sql, /ON_ERROR_STOP/);
   assert.match(sql, /STATUS: NOT APPLIED/);
+  assert.match(executableSql(sql), /to_regclass\('public\.network_auth_handoffs'\) IS NOT NULL/);
+  assert.match(executableSql(sql), /RAISE NOTICE 'public\.network_auth_handoffs absent/);
   assertIdentityUndoScript(sql);
   const unwrapped = sql.replace(/^\s*BEGIN;\s*$/m, "").replace(/^\s*COMMIT;\s*$/m, "");
   assert.throws(() => assertIdentityUndoScript(unwrapped), /identity_undo_transaction_missing/);

@@ -20,6 +20,8 @@
 --
 -- The DROP statements below stay commented. They sit inside the transaction so
 -- an uncommented DROP still cannot commit after the guard raises.
+-- public.network_auth_handoffs is not required. If present, this script only
+-- undoes FORCE RLS from the identity draft; it does not GRANT privileges back.
 -- =============================================================================
 
 -- First executable statement. Holds every later statement in one transaction.
@@ -51,6 +53,16 @@ BEGIN
   END IF;
 END
 $identity_undo_guard$;
+
+DO $rollback_network_auth_handoffs$
+BEGIN
+  IF to_regclass('public.network_auth_handoffs') IS NOT NULL THEN
+    EXECUTE 'ALTER TABLE public.network_auth_handoffs NO FORCE ROW LEVEL SECURITY';
+  ELSE
+    RAISE NOTICE 'public.network_auth_handoffs absent; skip FORCE RLS rollback';
+  END IF;
+END
+$rollback_network_auth_handoffs$;
 
 -- DROP TABLE IF EXISTS public.consumer_identity_tombstone_assertions;
 -- DROP TABLE IF EXISTS public.consumed_assertions;

@@ -12,7 +12,8 @@
 -- Invariants:
 --   * consumer_identity_links(insurance_user_id) -> auth.users(id) ON DELETE RESTRICT.
 --   * FORCE ROW LEVEL SECURITY + REVOKE ALL FROM PUBLIC, anon, authenticated on
---     identity tables and public.network_auth_handoffs.
+--     identity tables and public.network_auth_handoffs if present. Insurance
+--     prod/QA currently have no network_auth_handoffs table; skip with NOTICE.
 --   * Marker-free native Insurance sessions stay allowed without a link row
 --     (mth_internal.mth_session_is_active returns true when app_metadata has no
 --     mth_federated / session_generation / mth_provision_ask_sub markers).
@@ -413,8 +414,16 @@ CREATE POLICY insurance_user_profiles_owner_active ON public.insurance_user_prof
   USING ((SELECT auth.uid()) = id AND (SELECT mth_internal.mth_session_is_active()))
   WITH CHECK ((SELECT auth.uid()) = id AND (SELECT mth_internal.mth_session_is_active()));
 
-ALTER TABLE public.network_auth_handoffs FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.network_auth_handoffs FROM PUBLIC, anon, authenticated;
+DO $network_auth_handoffs_rls$
+BEGIN
+  IF to_regclass('public.network_auth_handoffs') IS NOT NULL THEN
+    EXECUTE 'ALTER TABLE public.network_auth_handoffs FORCE ROW LEVEL SECURITY';
+    EXECUTE 'REVOKE ALL ON TABLE public.network_auth_handoffs FROM PUBLIC, anon, authenticated';
+  ELSE
+    RAISE NOTICE 'public.network_auth_handoffs absent; skip FORCE RLS and REVOKE';
+  END IF;
+END
+$network_auth_handoffs_rls$;
 
 -- -----------------------------------------------------------------------------
 -- 6. Transactional Post-Check Assertions

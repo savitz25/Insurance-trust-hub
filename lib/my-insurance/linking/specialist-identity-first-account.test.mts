@@ -50,11 +50,6 @@ CREATE TABLE IF NOT EXISTS public.insurance_research_wallets (user_id uuid PRIMA
 CREATE TABLE IF NOT EXISTS public.research_sessions (id uuid, user_id uuid);
 CREATE TABLE IF NOT EXISTS public.insurance_user_profiles (id uuid PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS public.reviews (id uuid, user_id uuid);
-CREATE TABLE IF NOT EXISTS public.network_auth_handoffs (
-  id uuid PRIMARY KEY,
-  user_id uuid,
-  used_at timestamptz
-);
 `;
 
 const SERVICE_GRANTS = `
