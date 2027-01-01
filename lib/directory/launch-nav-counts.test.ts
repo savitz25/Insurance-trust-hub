@@ -3,9 +3,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { isReadyCount, unavailableCount, type HeadCount } from '@/lib/dfs/provider-count';
-import { flLaunchCountyNavRows } from '@/lib/dfs/launch-counties';
+import { flLaunchCountyNavRows, launchCountiesForHubSlug } from '@/lib/dfs/launch-counties';
+import { launchMarketsForHubSlug as ohMarkets } from '@/lib/odi/launch-markets';
+import { launchRegionsForHubSlug as njRegions } from '@/lib/nj/launch-regions';
 import {
   DIRECTORY_LAUNCH_NAV_WIRED,
+  DIRECTORY_NAV_MAX_IN_FLIGHT,
   loadDirectoryLaunchNav,
   marketIdsForNavHub,
   type NavCountClient,
@@ -17,16 +20,41 @@ function ready(value: number, asOf = 1_700_000_000_000): HeadCount {
   return { value, asOf, stale: false };
 }
 
-test('navigation loader is not wired into the directory page', () => {
-  assert.equal(DIRECTORY_LAUNCH_NAV_WIRED, false);
+test('count-only navigation is wired and the ZIP fast path is unchanged', () => {
+  assert.equal(DIRECTORY_LAUNCH_NAV_WIRED, true);
+  assert.equal(DIRECTORY_NAV_MAX_IN_FLIGHT, 4);
   const page = readFileSync(join(root, 'app/directory/page.tsx'), 'utf8');
   const loader = readFileSync(join(root, 'lib/directory/launch-nav-counts.ts'), 'utf8');
-  assert.match(page, /getLaunchCountyLiveTotals/);
-  assert.equal(page.includes('loadDirectoryLaunchNav'), false);
+  assert.match(page, /loadDirectoryLaunchNav/);
+  assert.equal(page.includes('getLaunchCountyLiveTotals'), false);
+  assert.equal(page.includes('getTxLaunchMarketLiveTotals'), false);
+  assert.equal(page.includes('getCachedVerifiedLaunchCounts'), false);
+  assert.equal(page.includes('countVerifiedNewJerseyProviders'), false);
   assert.equal(page.includes('readCachedStateDirectory'), false);
+  assert.equal(page.includes('STATE_DIRECTORY_CACHE_RELEASED'), false);
+  assert.equal(page.includes('state-browse-cache'), false);
+  assert.equal(page.includes('providers-by-county'), false);
+  assert.match(page, /skipLaunchFanout = Boolean\(zipGeo \|\| zipParam\)/);
+  assert.match(page, /skipLaunchFanout \? null : await loadDirectoryLaunchNav\(\)/);
+  assert.match(page, /pageSize = zipGeo \? 48 : DIRECTORY_PAGE_SIZE/);
+  assert.match(page, /offset: \(requestedPage - 1\) \* pageSize/);
+  assert.match(page, /offset: \(page - 1\) \* pageSize/);
+  assert.ok(page.indexOf('ZIP location needs clarification') < page.indexOf('await loadDirectoryLaunchNav()'));
+  assert.match(page, /verifiedOnly: true/);
+  assert.match(page, /DirectoryPagination/);
+  assert.match(page, /njTotal > 0/);
+  assert.match(page, /ncTotal > 0/);
+  assert.match(page, /state=FL&verified=true/);
+  assert.match(page, /state=TX&verified=true/);
+  assert.match(page, /state=OH&verified=true/);
+  assert.match(page, /state=NC&verified=true/);
+  assert.match(page, /getDirectoryStateIntro/);
+  assert.match(page, /regulatorHasLoaSpecialtyTags/);
+  assert.match(page, /This is not a finding of zero listings/);
   assert.equal(loader.includes('getHubInventory'), false);
   assert.equal(loader.includes("from('providers')"), false);
   assert.equal(loader.includes('select('), false);
+  assert.match(loader, /DIRECTORY_NAV_MAX_IN_FLIGHT/);
 });
 
 test('every published nav hub resolves at least one count id', () => {
@@ -94,6 +122,7 @@ test('count-only nav matches the current hub list and does not invent zeros', as
   assert.equal(calls.filter((call) => call.state === 'FL' && call.ids.length !== 1).length, 0);
   assert.equal(calls.filter((call) => call.field === 'launch_county_id' && call.state !== 'FL').length, 0);
   assert.ok(maxInflight > 1);
+  assert.ok(maxInflight <= DIRECTORY_NAV_MAX_IN_FLIGHT);
 
   const pageSource = readFileSync(join(root, 'lib/dfs/providers-by-county.ts'), 'utf8');
   for (const expected of loadCatalogFromSource(pageSource)) {
@@ -135,6 +164,130 @@ test('a failed structured count is unavailable rather than zero', async () => {
     assert.equal(isReadyCount(row.total), false);
     assert.equal('value' in row.total, false);
   }
+  assert.equal(isReadyCount(nav.states.FL), false);
+  assert.equal('value' in nav.states.FL, false);
+});
+
+test('representative hubs match existing ids and do not double-count', async () => {
+  const calls: Array<{ state: string; field: string; ids: readonly string[] }> = [];
+  const asOf = Date.now();
+  const client: NavCountClient = {
+    stateCount: async () => ready(9, asOf),
+    structuredCount: async (state, field, ids) => {
+      calls.push({ state, field, ids: [...ids] });
+      return ready(ids.length, asOf);
+    },
+  };
+  const nav = await loadDirectoryLaunchNav(client);
+  const counties = flLaunchCountyNavRows();
+  const flCalls = calls.filter((call) => call.state === 'FL');
+  assert.equal(flCalls.length, counties.length);
+  for (const id of ['miami_dade', 'duval', 'broward', 'palm_beach'] as const) {
+    const matches = flCalls.filter((call) => call.ids.length === 1 && call.ids[0] === id);
+    assert.equal(matches.length, 1, id);
+    assert.equal(matches[0]!.field, 'launch_county_id');
+  }
+  const members = launchCountiesForHubSlug('miami-fort-lauderdale').map((county) => county.id);
+  assert.deepEqual([...members].sort(), ['broward', 'miami_dade', 'palm_beach']);
+  assert.equal(
+    flCalls.filter((call) => call.ids.length !== 1).length,
+    0
+  );
+  const south = nav.rows.fl.find((row) => row.key === 'south-florida')!;
+  assert.equal(south.hubHref, '/hubs/south-florida');
+  assert.equal(isReadyCount(south.total) && south.total.value, members.length);
+
+  const dallasCalls = calls.filter(
+    (call) => call.ids.includes('dallas') || call.ids.includes('fort_worth')
+  );
+  assert.equal(dallasCalls.length, 1);
+  assert.equal(dallasCalls[0]!.state, 'TX');
+  assert.equal(dallasCalls[0]!.field, 'launch_market_id');
+  assert.deepEqual([...dallasCalls[0]!.ids].sort(), ['dallas', 'fort_worth']);
+  const dallas = nav.rows.tx.find((row) => row.key === 'dallas-fort-worth')!;
+  assert.equal(dallas.hubHref, '/hubs/texas/dallas-fort-worth');
+  assert.equal(isReadyCount(dallas.total) && dallas.total.value, 2);
+
+  const columbusIds = ohMarkets('columbus').map((market) => market.id);
+  const columbusCall = calls.find((call) => call.state === 'OH' && call.ids.includes('columbus'));
+  assert.ok(columbusCall);
+  assert.equal(columbusCall.field, 'launch_market_id');
+  assert.deepEqual([...columbusCall.ids].sort(), [...columbusIds].sort());
+  assert.deepEqual(marketIdsForNavHub('OH', 'columbus'), columbusIds);
+
+  const jerseyIds = njRegions('north-new-jersey').map((region) => region.id);
+  const jerseyCall = calls.find((call) => call.state === 'NJ' && call.ids.includes('north_jersey'));
+  assert.ok(jerseyCall);
+  assert.equal(jerseyCall.field, 'launch_market_id');
+  assert.deepEqual([...jerseyCall.ids].sort(), [...jerseyIds].sort());
+  assert.ok(jerseyIds.length > 0);
+
+  const seen = new Set<string>();
+  for (const call of calls) {
+    const uniqueIds = new Set(call.ids);
+    assert.equal(uniqueIds.size, call.ids.length, `${call.state}:${call.field}`);
+    for (const id of call.ids) {
+      const token = `${call.state}:${call.field}:${id}`;
+      assert.equal(seen.has(token), false, token);
+      seen.add(token);
+    }
+  }
+});
+
+test('stale ready counts pass through and failures stay unavailable', async () => {
+  const stale: HeadCount = { value: 12, asOf: Date.now() - 2 * 60 * 60 * 1000, stale: true };
+  const client: NavCountClient = {
+    stateCount: async (state) => (state === 'OH' ? stale : ready(4, Date.now())),
+    structuredCount: async (state, _field, ids) => {
+      if (state === 'OH' && ids.includes('columbus')) return stale;
+      if (state === 'FL' && ids.length === 1 && ids[0] === 'duval') throw new Error('provider count unavailable');
+      return ready(3, Date.now());
+    },
+  };
+  const nav = await loadDirectoryLaunchNav(client);
+  assert.deepEqual(nav.states.OH, stale);
+  const columbus = nav.rows.oh.find((row) => row.key === 'columbus')!;
+  assert.deepEqual(columbus.total, stale);
+  assert.equal(columbus.hubHref, '/hubs/ohio/columbus');
+  const duval = nav.rows.fl.find((row) => row.key === 'duval')!;
+  assert.equal(isReadyCount(duval.total), false);
+  assert.equal('value' in duval.total, false);
+  assert.equal(duval.hubHref.includes('jacksonville'), true);
+});
+
+test('concurrent count reads stay at or under four', async () => {
+  let inflight = 0;
+  let maxInflight = 0;
+  let started = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const client: NavCountClient = {
+    stateCount: async () => {
+      started += 1;
+      inflight += 1;
+      maxInflight = Math.max(maxInflight, inflight);
+      await gate;
+      inflight -= 1;
+      return ready(1, Date.now());
+    },
+    structuredCount: async () => {
+      started += 1;
+      inflight += 1;
+      maxInflight = Math.max(maxInflight, inflight);
+      await gate;
+      inflight -= 1;
+      return ready(1, Date.now());
+    },
+  };
+  const pending = loadDirectoryLaunchNav(client);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(inflight, DIRECTORY_NAV_MAX_IN_FLIGHT);
+  assert.equal(maxInflight, DIRECTORY_NAV_MAX_IN_FLIGHT);
+  release();
+  await pending;
+  assert.ok(started > DIRECTORY_NAV_MAX_IN_FLIGHT);
 });
 
 function delay(ms: number): Promise<void> {

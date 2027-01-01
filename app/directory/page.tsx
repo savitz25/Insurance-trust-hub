@@ -23,20 +23,8 @@ import {
   classifyDirectoryEmpty,
   directoryEmptyCopy,
 } from '@/lib/research/empty-inventory';
-import {
-  countVerifiedNewJerseyProviders,
-  getLaunchCountyLiveTotals,
-  getTxLaunchMarketLiveTotals,
-  getNjLaunchRegionLiveTotals,
-  getOhLaunchMarketLiveTotals,
-  getNcLaunchMarketLiveTotals,
-  getNvLaunchMarketLiveTotals,
-  getVtLaunchMarketLiveTotals,
-  getMaLaunchMarketLiveTotals,
-  getMsLaunchMarketLiveTotals,
-} from '@/lib/dfs/providers-by-county';
+import { loadDirectoryLaunchNav } from '@/lib/directory/launch-nav-counts';
 import { DirectorySpecialtyChips } from '@/components/directory-specialty-chips';
-import { getCachedVerifiedLaunchCounts } from '@/lib/directory/live-counts';
 import { isReadyCount, unavailableCount, type HeadCount } from '@/lib/dfs/provider-count';
 import { HeadCountValue } from '@/components/head-count-value';
 import {
@@ -207,17 +195,16 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
   const isList = view === 'list';
   const skipLaunchFanout = Boolean(zipGeo || zipParam);
   const missed: HeadCount = unavailableCount();
-  const launchCounts = skipLaunchFanout
-    ? null
-    : await getCachedVerifiedLaunchCounts().catch(() => null);
-  const flCount = launchCounts?.fl ?? missed;
-  const txCount = launchCounts?.tx ?? missed;
-  const ohCount = launchCounts?.oh ?? missed;
-  const ncCount = launchCounts?.nc ?? missed;
-  const nvCount = launchCounts?.nv ?? missed;
-  const vtCount = launchCounts?.vt ?? missed;
-  const maCount = launchCounts?.ma ?? missed;
-  const msCount = launchCounts?.ms ?? missed;
+  const nav = skipLaunchFanout ? null : await loadDirectoryLaunchNav();
+  const flCount = nav?.states.FL ?? missed;
+  const txCount = nav?.states.TX ?? missed;
+  const ohCount = nav?.states.OH ?? missed;
+  const ncCount = nav?.states.NC ?? missed;
+  const nvCount = nav?.states.NV ?? missed;
+  const vtCount = nav?.states.VT ?? missed;
+  const maCount = nav?.states.MA ?? missed;
+  const msCount = nav?.states.MS ?? missed;
+  const njCount = nav?.states.NJ ?? missed;
   const flTotal = isReadyCount(flCount) ? flCount.value : 0;
   const txTotal = isReadyCount(txCount) ? txCount.value : 0;
   const ohTotal = isReadyCount(ohCount) ? ohCount.value : 0;
@@ -226,22 +213,16 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
   const vtTotal = isReadyCount(vtCount) ? vtCount.value : 0;
   const maTotal = isReadyCount(maCount) ? maCount.value : 0;
   const msTotal = isReadyCount(msCount) ? msCount.value : 0;
-  const njCount = skipLaunchFanout ? missed : await countVerifiedNewJerseyProviders();
   const njTotal = isReadyCount(njCount) ? njCount.value : 0;
-  const [launchRows, txHubRows, ohHubRows, njHubRows, ncHubRows, nvHubRows, vtHubRows, maHubRows, msHubRows] =
-    skipLaunchFanout
-      ? [[], [], [], [], [], [], [], [], []]
-      : await Promise.all([
-          flTotal > 0 ? getLaunchCountyLiveTotals() : Promise.resolve([]),
-          txTotal > 0 ? getTxLaunchMarketLiveTotals() : Promise.resolve([]),
-          ohTotal > 0 ? getOhLaunchMarketLiveTotals() : Promise.resolve([]),
-          njTotal > 0 ? getNjLaunchRegionLiveTotals() : Promise.resolve([]),
-          ncTotal > 0 ? getNcLaunchMarketLiveTotals() : Promise.resolve([]),
-          nvTotal > 0 ? getNvLaunchMarketLiveTotals() : Promise.resolve([]),
-          vtTotal > 0 ? getVtLaunchMarketLiveTotals() : Promise.resolve([]),
-          maTotal > 0 ? getMaLaunchMarketLiveTotals() : Promise.resolve([]),
-          msTotal > 0 ? getMsLaunchMarketLiveTotals() : Promise.resolve([]),
-        ]);
+  const launchRows = nav && flTotal > 0 ? nav.rows.fl : [];
+  const txHubRows = nav && txTotal > 0 ? nav.rows.tx : [];
+  const ohHubRows = nav && ohTotal > 0 ? nav.rows.oh : [];
+  const njHubRows = nav && njTotal > 0 ? nav.rows.nj : [];
+  const ncHubRows = nav && ncTotal > 0 ? nav.rows.nc : [];
+  const nvHubRows = nav && nvTotal > 0 ? nav.rows.nv : [];
+  const vtHubRows = nav && vtTotal > 0 ? nav.rows.vt : [];
+  const maHubRows = nav && maTotal > 0 ? nav.rows.ma : [];
+  const msHubRows = nav && msTotal > 0 ? nav.rows.ms : [];
   const browsingTx = state === 'TX';
   const browsingOh = state === 'OH';
   const browsingNj = state === 'NJ';

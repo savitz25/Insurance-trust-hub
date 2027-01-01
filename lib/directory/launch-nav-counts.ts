@@ -7,8 +7,11 @@
  * aggregate sums those county counts; every other launch hub uses one
  * launch_market_id count for the ids that hub already counts.
  *
- * Not wired into app/directory/page.tsx. CoS and B4 review that hunk first.
+ * Wired from the non-ZIP directory nav. ZIP browsing does not call this module.
+ * At most DIRECTORY_NAV_MAX_IN_FLIGHT count reads run at once.
  * A source failure stays unavailable. It is never stored or returned as zero.
+ * South Florida sums exclusive county ids. Dallas–Fort Worth is one count of
+ * its market ids, not a sum of overlapping queries.
  */
 import {
   combineHeadCounts,
@@ -29,7 +32,9 @@ import { launchMarketsForHubSlug as maMarkets } from '@/lib/ma/launch-markets';
 import { launchMarketsForHubSlug as msMarkets } from '@/lib/ms/launch-markets';
 import { launchRegionsForHubSlug as njRegions } from '@/lib/nj/launch-regions';
 
-export const DIRECTORY_LAUNCH_NAV_WIRED = false;
+export const DIRECTORY_LAUNCH_NAV_WIRED = true;
+/** Shared cap for state and hub count reads. */
+export const DIRECTORY_NAV_MAX_IN_FLIGHT = 4;
 
 export type DirectoryNavState = 'FL' | 'TX' | 'OH' | 'NC' | 'NV' | 'VT' | 'MA' | 'MS' | 'NJ';
 
@@ -193,6 +198,19 @@ async function readCount(task: Promise<HeadCount>): Promise<HeadCount> {
   }
 }
 
+async function runBounded(tasks: Array<() => Promise<void>>, limit: number): Promise<void> {
+  if (tasks.length === 0) return;
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, tasks.length) }, async () => {
+    while (cursor < tasks.length) {
+      const index = cursor;
+      cursor += 1;
+      await tasks[index]!();
+    }
+  });
+  await Promise.all(workers);
+}
+
 async function productionClient(): Promise<NavCountClient> {
   const mod = await import('@/lib/dfs/provider-head-count');
   return {
@@ -206,7 +224,7 @@ const NAV_STATES: readonly DirectoryNavState[] = ['FL', 'TX', 'OH', 'NC', 'NV', 
 /**
  * Count-only navigation for the public directory.
  * Pass a client in tests. The default client is the existing head-count
- * readers and is not invoked by the directory page in this revision.
+ * readers. The directory page calls this only when the ZIP fast path is off.
  */
 export async function loadDirectoryLaunchNav(client?: NavCountClient): Promise<DirectoryLaunchNav> {
   const counts = client ?? (await productionClient());
@@ -216,18 +234,17 @@ export async function loadDirectoryLaunchNav(client?: NavCountClient): Promise<D
     if (spec.job && spec.job.ids.length > 0) jobs.set(spec.job.key, spec.job);
   }
 
-  const [stateEntries, jobEntries] = await Promise.all([
-    Promise.all(
-      NAV_STATES.map(async (state) => [state, await readCount(counts.stateCount(state))] as const)
-    ),
-    Promise.all(
-      [...jobs.values()].map(
-        async (job) =>
-          [job.key, await readCount(counts.structuredCount(job.state, job.field, job.ids))] as const
-      )
-    ),
-  ]);
-  const byJob = new Map(jobEntries);
+  const stateResults = new Map<DirectoryNavState, HeadCount>();
+  const byJob = new Map<string, HeadCount>();
+  const tasks: Array<() => Promise<void>> = [
+    ...NAV_STATES.map((state) => async () => {
+      stateResults.set(state, await readCount(counts.stateCount(state)));
+    }),
+    ...[...jobs.values()].map((job) => async () => {
+      byJob.set(job.key, await readCount(counts.structuredCount(job.state, job.field, job.ids)));
+    }),
+  ];
+  await runBounded(tasks, DIRECTORY_NAV_MAX_IN_FLIGHT);
 
   const rows: DirectoryLaunchNav['rows'] = {
     fl: [],
@@ -257,7 +274,9 @@ export async function loadDirectoryLaunchNav(client?: NavCountClient): Promise<D
   }
 
   return {
-    states: Object.fromEntries(stateEntries) as Record<DirectoryNavState, HeadCount>,
+    states: Object.fromEntries(
+      NAV_STATES.map((state) => [state, stateResults.get(state) ?? unavailableCount()])
+    ) as Record<DirectoryNavState, HeadCount>,
     rows,
   };
 }
