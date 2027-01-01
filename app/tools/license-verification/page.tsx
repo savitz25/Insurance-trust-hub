@@ -7,9 +7,9 @@ import { ContextNav } from '@/components/context-nav';
 import { LicenseVerificationTool } from '@/components/tools/license-verification-tool';
 
 export const metadata: Metadata = buildMetadata({
-  title: 'Verify an Insurance Agent’s License — Official State Lookup Hub',
+  title: 'Insurance Agent License Lookup by State',
   description:
-    'Reach official state insurance department license lookups for all 50 states. We help you get to the source — final status comes from the state. No lead selling.',
+    'Find the official state insurance department license lookup, including Michigan DIFS, Texas TDI, and Ohio ODI. Current status comes from the state. InsuranceTrustHub research records are not a license.',
   path: '/tools/license-verification',
 });
 
@@ -52,6 +52,16 @@ export default async function LicenseVerificationPage({ searchParams }: PageProp
 
       <div className="border-t border-slate-200 bg-slate-50/50">
         <div className="container mx-auto max-w-3xl space-y-10 px-4 py-12 md:py-14">
+          <section>
+            <h2 className="text-xl font-semibold text-slate-900">How to verify a license</h2>
+            <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-600">
+              <li>Pick the state where the person or agency is selling.</li>
+              <li>Continue to that state&apos;s official lookup. Most sites ask you to search again by name, license number, or NPN.</li>
+              <li>Read the status and lines of authority on the state record. Active means the state authorized those lines. It does not rate the person or the product.</li>
+              <li>Treat any InsuranceTrustHub directory row as a research record. It is not current official status, and this page does not issue or renew a license.</li>
+            </ol>
+          </section>
+
           <section>
             <h2 className="text-xl font-semibold text-slate-900">Why license verification matters</h2>
             <p className="mt-3 text-sm leading-relaxed text-slate-600">

@@ -33,7 +33,7 @@ export function buildNorthCarolinaInsuranceJsonLd(
         'Official NCDOI Licensing Actions catalog rows by source-native license class, Market Regulation and Financial Examination report indexes, current receivership estate index, and 2025 company market-share line PDFs. Company, agency, and producer bulk rosters remain search-only. A complaint census was not acquired. No Trust Score.',
       url,
       creator: {
-        '@type': 'GovernmentOrganization',
+        '@type': 'Organization',
         name: 'North Carolina Department of Insurance',
         url: 'https://www.ncdoi.gov/',
       },

@@ -34,7 +34,7 @@ export function buildColoradoInsuranceJsonLd(
         'Dated Colorado Division of Insurance 2025 statistical-report NAIC Companies directory rows as of December 31, 2025. Not a live authorized-insurer roster and not a ranking.',
       url,
       creator: {
-        '@type': 'GovernmentOrganization',
+        '@type': 'Organization',
         name: 'Colorado Division of Insurance',
         url: 'https://doi.colorado.gov/',
       },

@@ -33,7 +33,7 @@ export function buildOregonInsuranceJsonLd(
         'Official Oregon DFR 2025 complaint tables by line of insurance and AdminOrders documents in insurance-native DFRAction classes. A complaint is not a violation. An order document is not a unique case. DFR Complaint Index is not a Trust Score.',
       url,
       creator: {
-        '@type': 'GovernmentOrganization',
+        '@type': 'Organization',
         name: 'Oregon Division of Financial Regulation',
         url: 'https://dfr.oregon.gov/',
       },

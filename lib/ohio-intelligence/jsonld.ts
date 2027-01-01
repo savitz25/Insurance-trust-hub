@@ -33,7 +33,7 @@ export function buildOhioInsuranceJsonLd(
         'Official Ohio Department of Insurance complete current authorized-company Excel by NAIC, Major Lines business-entity mailing-list NPNs by residence filter, and a bounded Administrative Actions Journal catalog that the source warns is not comprehensive. Agency LOA is the mailing-list filter, not product inventory. No Trust Score.',
       url,
       creator: {
-        '@type': 'GovernmentOrganization',
+        '@type': 'Organization',
         name: 'Ohio Department of Insurance',
         url: 'https://insurance.ohio.gov/',
       },

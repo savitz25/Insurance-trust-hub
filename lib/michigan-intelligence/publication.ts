@@ -1,8 +1,9 @@
 export const MICHIGAN_INSURANCE_GATE = {
   path: '/michigan',
   robotsIndex: true,
-  title: 'Michigan Insurance Licensing & DIFS Regulatory Evidence | InsuranceTrustHub',
-  description: 'Verify Michigan insurers, agencies, producers and appointments with DIFS. Research bounded final decisions and the official company examination index by exact identifiers. Independent research without rankings.',
+  title: 'Michigan Insurance License Lookup',
+  description:
+    'Look up a Michigan insurance license on the official DIFS locators for insurers, agencies, and producers. InsuranceTrustHub research records are not current license status. Confirm status, lines, and appointments on DIFS.',
 } as const;
 
 export const DIFS_SOURCES = {

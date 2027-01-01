@@ -37,7 +37,7 @@ export function buildNewYorkInsuranceJsonLd(
       description: `DFS Insurance Company Search list-all directory (${snapshot.company_directory.directory_rows} rows / ${snapshot.company_directory.distinct_naic} distinct NAIC). Directory presence is not current writing authority and not a ranking.`,
       url,
       creator: {
-        '@type': 'GovernmentOrganization',
+        '@type': 'Organization',
         name: 'New York State Department of Financial Services',
         url: 'https://www.dfs.ny.gov/',
       },

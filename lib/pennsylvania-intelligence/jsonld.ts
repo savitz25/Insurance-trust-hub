@@ -33,7 +33,7 @@ export function buildPennsylvaniaInsuranceJsonLd(
         'Official PID Licensed Company Search distinct NAIC identities, 2025 Complaint Comparison Tool insurer-line rows, Enforcement Actions documents, Market Conduct Actions, financial examination reports, surplus-lines companies, and liquidation/rehab/discharge catalog documents. A complaint is not a violation. PID Complaint Index is not a Trust Score. An exam is not discipline. Liquidation is not the current licensed-company census.',
       url,
       creator: {
-        '@type': 'GovernmentOrganization',
+        '@type': 'Organization',
         name: 'Pennsylvania Insurance Department',
         url: 'https://www.pa.gov/agencies/insurance',
       },

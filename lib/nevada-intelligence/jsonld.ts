@@ -33,7 +33,7 @@ export function buildNevadaInsuranceJsonLd(snapshot: NevadaInsuranceSnapshot = N
         'Aggregate counts of NDOI consumer complaint-reason rows for 2022-2024 by coverage type, reason category and disposition, the current NDOI Enforcements & Orders posting, the MHPAEA company-report index and NDOI-stated licensee and company figures. Rows are not complaints; respondent names are not republished and nothing is attached to an insurer or producer. Company, agency and producer bulk rosters were not acquired. No Trust Score.',
       url,
       temporalCoverage: `${s.complaint_data.period_start}/${s.complaint_data.period_end}`,
-      creator: { '@type': 'GovernmentOrganization', name: 'Nevada Division of Insurance', url: s.regulator.home_url },
+      creator: { '@type': 'Organization', name: 'Nevada Division of Insurance', url: s.regulator.home_url },
       isAccessibleForFree: true,
       variableMeasured: [
         `${fmtInt(s.complaint_data.rows_2024)} complaint-reason rows opened in 2024 (not complaints)`,

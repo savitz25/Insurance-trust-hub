@@ -32,6 +32,11 @@ export function buildNewJerseyInsuranceJsonLd(
       name: 'New Jersey insurance authorization, enforcement, examination, and market snapshot',
       description: NEW_JERSEY_INTELLIGENCE_GATE.description,
       url,
+      creator: {
+        '@type': 'Organization',
+        name: 'New Jersey Department of Banking and Insurance',
+        url: 'https://www.nj.gov/dobi/',
+      },
       variableMeasured: [
         `${s.authorization.admitted} admitted legal insurers with exact NAIC`,
         `${s.enforcement.events} NJDOBI enforcement events in the acquired corpus`,

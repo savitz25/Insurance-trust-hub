@@ -2,9 +2,9 @@ export const TEXAS_INTELLIGENCE_GATE = {
   path: '/texas',
   robotsIndex: true,
   sitemap: true,
-  title: 'Texas Insurance Market & Regulatory Intelligence | InsuranceTrustHub',
+  title: 'Texas Insurance Agency License Lookup',
   description:
-    'Research official Texas Department of Insurance agency licenses, agency-to-company appointments, surplus and title relationships, complaints, the TDI complaint index, and home/auto rate filings. Independent research. Not a ranking, recommendation, or Trust Score. Not a person directory.',
+    'Look up a Texas agency license on the Texas Department of Insurance site. InsuranceTrustHub rows are a snapshot of official TDI files, not current license status. Not a ranking, recommendation, or Trust Score. Not a person directory.',
 } as const;
 
 export const TX_STATE_INTEL_VERSION = 'insurance-tx-state-intel-v1' as const;

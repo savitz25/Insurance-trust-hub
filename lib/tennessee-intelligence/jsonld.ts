@@ -9,7 +9,7 @@ export function buildTennesseeInsuranceJsonLd(
   const url = `${origin}${TENNESSEE_INTELLIGENCE_GATE.path}`;
   const list = snapshot.licensed_companies;
   const tdci = {
-    '@type': 'GovernmentOrganization',
+    '@type': 'Organization',
     name: 'Tennessee Department of Commerce & Insurance',
     url: snapshot.regulator.insurance_url,
   };

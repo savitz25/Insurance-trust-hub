@@ -10,7 +10,7 @@ export function buildMassachusettsInsuranceJsonLd(
   const list = snapshot.licensed_or_approved;
   const d = snapshot.designations;
   const doi = {
-    '@type': 'GovernmentOrganization',
+    '@type': 'Organization',
     name: 'Massachusetts Division of Insurance',
     url: 'https://www.mass.gov/orgs/division-of-insurance',
   };

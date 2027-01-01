@@ -61,7 +61,7 @@ export function TexasInsurancePage({ snapshot }: { snapshot: TexasInsuranceSnaps
           Independent research · Texas
         </p>
         <h1 className="mt-1 break-words text-2xl font-bold text-[#0A2540] sm:text-3xl">
-          Texas Insurance Market &amp; Regulatory Intelligence
+          Texas insurance agency license lookup
         </h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-base">
           A source-backed view of official Texas Department of Insurance agency licenses,
@@ -69,10 +69,34 @@ export function TexasInsurancePage({ snapshot }: { snapshot: TexasInsuranceSnaps
           complaint index, and home/auto rate filings. This is not a ranking, recommendation, or
           Trust Score. Agency rows are not a person directory. Unknown is not zero.
         </p>
+        <p className="mt-3 max-w-2xl rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-slate-800">
+          Counts on this page are InsuranceTrustHub research records from acquired TDI files dated{' '}
+          {s.as_of}. They are not current license status. Confirm a license on the official TDI
+          lookup before you rely on it.
+        </p>
         <p className="mt-2 text-xs text-slate-500">
           Snapshot {s.version} · fingerprint {s.fingerprint.slice(0, 12)} · TDI as of {s.as_of}
         </p>
       </header>
+
+      <section id="how-to-verify" className="mt-8 space-y-3 text-sm leading-relaxed text-slate-700">
+        <h2 className="text-lg font-semibold text-[#0A2540]">How to verify a Texas license</h2>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li>Open the official TDI agent and adjuster licensing page. Agency licenses and individual agent licenses are different records.</li>
+          <li>Search the state tool by the name, license number, or NPN the official site accepts.</li>
+          <li>Read the license type and status on that TDI record. An appointment shows a company relationship. It is not the license and it is not a quality score.</li>
+          <li>Use the agency counts, complaint rows, and complaint index below as research. A row in this snapshot is not proof the license is active today.</li>
+        </ol>
+        <p>
+          <Official href={s.agencies.verify_url} label="TDI agent and adjuster licensing" />
+          {' · '}
+          <Official href={s.agencies.source_url} label="TDI open-data agency license file" />
+          {' · '}
+          <Official href="https://www.tdi.texas.gov/consumer/cpportal.html" label="TDI complaint data resources" />
+          {' · '}
+          <Official href={s.regulators.tdi.url} label="TDI home" />
+        </p>
+      </section>
 
       <section aria-labelledby="hero-metrics" className="mt-8">
         <h2 id="hero-metrics" className="sr-only">

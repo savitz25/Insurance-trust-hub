@@ -34,7 +34,7 @@ export function buildTexasInsuranceJsonLd(
         'Official Texas Department of Insurance agency and business license rows from the Texas Open Data Portal. Coverage is TDI business licenses, not a person directory and not a complete authorized-company universe.',
       url,
       creator: {
-        '@type': 'GovernmentOrganization',
+        '@type': 'Organization',
         name: 'Texas Department of Insurance',
         url: 'https://www.tdi.texas.gov/',
       },

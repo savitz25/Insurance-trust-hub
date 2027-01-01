@@ -33,7 +33,7 @@ export function buildGeorgiaInsuranceJsonLd(
         'Official OCI receivership-index company pages since September 2010, plus two later receivership announcements. Agency, producer, and company bulk rosters remain unacquired. Sircon verification is search-only. No Trust Score and no NAIC attachments.',
       url,
       creator: {
-        '@type': 'GovernmentOrganization',
+        '@type': 'Organization',
         name: 'Georgia Office of the Commissioner of Insurance and Safety Fire',
         url: 'https://oci.georgia.gov/',
       },
