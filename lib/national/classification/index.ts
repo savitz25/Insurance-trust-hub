@@ -64,9 +64,30 @@ export {
   planDiscoveryPage,
   sameIdentifier,
   splitClassTokens,
+  APPROVED_DISCOVERY_MEMBERSHIP_COUNTS,
   type ClassificationEvidence,
   type DiscoveryClass,
   type DiscoveryDecision,
   type DiscoveryInput,
   type DiscoveryPage,
 } from './discovery-policy';
+
+export {
+  DISCOVERY_PROJECTION_FLAG,
+  discoveryProjectionActive,
+  discoveryRobotsNoIndex,
+  membershipKeepsProfileIndexable,
+  projectionFromMemberships,
+  type DiscoveryProjection,
+  type DiscoveryProjectionStatus,
+} from './discovery-projection-gate';
+
+export {
+  APPROVED_MANUAL_PROVIDER_IDS,
+  BBS_INSURANCE_PROVIDER_ID,
+  FIRST_WIN_INSURANCE_PROVIDER_ID,
+  MENLO_TEST_PROVIDER_ID,
+  OPERO_MENLO_PROVIDER_ID,
+  applyApprovedManualMemberships,
+  isApprovedManualProvider,
+} from './manual-exceptions';

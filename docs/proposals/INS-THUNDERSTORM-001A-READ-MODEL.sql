@@ -20,7 +20,12 @@
 -- excluded records: 44112
 -- held records: 9
 -- Mississippi and Vermont producer records preserved separately: 855
--- Title Direct Operations and title plants are held, not title.
+-- Title Direct Operations and Non-Resident Title Plant are excluded, not title.
+-- Eligible agency memberships by jurisdiction: Florida 58638, Texas 41202, Nevada 16742, Ohio 4269.
+-- Mississippi producer memberships: 815. Vermont producer memberships: 40.
+-- The projection grain is provider plus jurisdiction, not one providers.discovery_class column.
+-- Executable files live under supabase/drafts/ins-thunderstorm-001a-r4/. They are NOT APPLIED.
+-- Do not place those files under a migrations directory.
 -- One Texas manual record stays out of automatic classification. Do not invent its id.
 
 -- 1. Staging has the Florida class array and no separate license_class column.

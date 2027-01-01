@@ -6,11 +6,15 @@
  * providers.categories, specialties, and legal-name words are not evidence.
  * This module does not merge records that share an NPN.
  *
- * INS-THUNDERSTORM-001A-R3: Texas title eligibility is Title Agency only.
- * Nevada title eligibility is Resident Title Agency and Non-Resident Title
- * Agency only. A Florida person-grain TYCL is not a failed business class.
- * Public Florida license text is not the classification source.
- * Mississippi and Vermont producer records stay indexable and are not held.
+ * INS-THUNDERSTORM-001A-R4: known non-core classes are excluded.
+ * Unknown or unsupported classes stay held. Texas title eligibility is
+ * Title Agency only. Nevada title eligibility is Resident Title Agency and
+ * Non-Resident Title Agency only. Title Direct Operations and title plants
+ * are excluded. A Florida person-grain producer TYCL is not a failed
+ * business class. Public Florida license text is not the classification
+ * source. Mississippi and Vermont producer records stay indexable.
+ * Profile robots do not read this module's indexable flag until the
+ * projection flag is authorized and the membership projection is ready.
  */
 
 import { classifyFlDfsTycl } from '../fl-dfs-tycl';
@@ -18,8 +22,28 @@ import { classifyFlDfsTycl } from '../fl-dfs-tycl';
 /**
  * B5 state-browse caches must append discoveryPolicyCacheSegment().
  * This is not CLASSIFICATION_REGISTRY_VERSION.
+ * Directory-result caching stays disabled. Do not copy B5 state-browse-cache.
  */
-export const DISCOVERY_POLICY_VERSION = 'ins-thunderstorm-001a-r3.3';
+export const DISCOVERY_POLICY_VERSION = 'ins-thunderstorm-001a-r4.1';
+
+/**
+ * Approved membership population from the reviewed census.
+ * These are membership rows, not distinct providers. This module does not
+ * measure a live database. BBS and 1ST WIN are manual holds outside heldCensus.
+ */
+export const APPROVED_DISCOVERY_MEMBERSHIP_COUNTS = {
+  floridaAgencies: 58638,
+  texasAgencies: 41202,
+  nevadaAgencies: 16742,
+  ohioAgencies: 4269,
+  eligibleAgencyMemberships: 120851,
+  titleMemberships: 4044,
+  excludedMemberships: 44112,
+  heldCensus: 9,
+  mississippiProducers: 815,
+  vermontProducers: 40,
+  producerMemberships: 855,
+} as const;
 
 export function discoveryPolicyCacheSegment(): string {
   return `discovery-policy:${DISCOVERY_POLICY_VERSION}`;
@@ -100,6 +124,10 @@ export const NV_CORE_QUALIFICATION_TYPES = [
   'Accident and Health',
   'Personal Lines',
   'Variable Life',
+  'Health',
+  'Var. Annuities/Var. Life',
+  'Var. Annuities',
+  'Var. Life',
 ] as const;
 
 const FL_AGENCY = new Set(['AGENCY LICENSE']);
@@ -110,6 +138,21 @@ const FL_EXCLUDED = new Set([
   'HOME WARRANTY',
   'PUBLIC ADJUSTING FIRM',
   'INDEPENDENT ADJUSTING FIRM',
+  'MANAGING GENERAL AGENT',
+  'REINSURANCE INTERMEDIARY BROKER',
+  'REINSURANCE INTERMEDIARY MANAGER',
+  'PORTABLE ELECTRONICS OR EYEWEAR - AGENT',
+  'NON-RES PORTABLE ELECTRONICS OR EYEWEAR - AGENT',
+  'PORTABLE ELECTRONICS OR EYEWEAR LEAD - AGENT',
+  'NON-RES PORTABLE ELECTRONICS OR EYEWEAR LEAD-AGENT',
+  'IN-TRANSIT & STORAGE PERS PROP',
+  'CREDIT',
+  'NONRESIDENT CREDIT INSURANCE AGENT',
+  'RESIDENT TRAVEL INSURANCE',
+  'NON-RESIDENT TRAVEL INSURANCE',
+  'RESIDENT MOTOR VEHICLE RENTAL',
+  'NON RESIDENT MOTOR VEHICLE RENTAL',
+  'BAIL BOND AGENCY LICENSE',
 ]);
 
 const TX_AGENCY = new Set([
@@ -119,7 +162,7 @@ const TX_AGENCY = new Set([
   'COUNTY MUTUAL AGENCY',
 ]);
 const TX_TITLE = new Set(['TITLE AGENCY']);
-/** Known TDI class. Not title eligibility until a separate approval. */
+/** Known TDI class. Excluded from title eligibility. Registry spelling stays unchanged. */
 const TX_UNAPPROVED_TITLE = new Set(['TITLE DIRECT OPERATIONS']);
 const TX_EXCLUDED = new Set([
   'SURPLUS LINES AGENCY',
@@ -131,11 +174,20 @@ const TX_EXCLUDED = new Set([
   'LIFE STLMT BROKER',
   'LIFE STLMT PROVIDER',
   'LIFE STLMT LE ESTIMATOR',
+  'LIFE STLMNT BROKER',
+  'LIFE STLMNT PROVIDER',
+  'LIFE STLMNT LE ESTIMATOR',
+  'LIFE SETTLEMENT BROKER',
+  'LIFE SETTLEMENT PROVIDER',
+  'LIFE SETTLEMENT LE ESTIMATOR',
   'LIMITED LINES AGENCY',
   'PRE-NEED AGENCY',
   'ADJUSTER',
   'PUBLIC INSURANCE ADJUSTER',
   'LI AGY NOT EXCEEDING $25,000',
+  'TITLE DIRECT OPERATIONS',
+  'DISCOUNT HTHCARE PRGM OPER REG',
+  'DISCOUNT HEALTHCARE',
 ]);
 
 const OH_TITLE = new Set(['TITLE', 'TITLE INSURANCE', 'TITLE INSURANCE MARKETING REP']);
@@ -147,10 +199,16 @@ const OH_EXCLUDED = new Set([
   'SURPLUS LINES',
   'SURETY BAIL BOND',
   'NAVIGATOR',
+  'THIRD PARTY ADMINISTRATOR',
+  'PUBLIC INSURANCE ADJUSTER',
+  'PUBLIC INSURANCE ADJUSTER AGENT',
+  'REINSURANCE INTERMEDIARY BROKER',
+  'REINSURANCE INTERMEDIARY MANAGER',
+  'VIATICAL SETTLEMENT BROKER',
 ]);
 
 const NV_TITLE = new Set(['RESIDENT TITLE AGENCY', 'NON-RESIDENT TITLE AGENCY']);
-/** Known Nevada class. Not title eligibility until a separate approval. */
+/** Known Nevada class. Excluded from title eligibility. */
 const NV_UNAPPROVED_TITLE = new Set(['NON-RESIDENT TITLE PLANT']);
 const NV_EXCLUDED = new Set([
   'RESIDENT SURPLUS LINES BROKER',
@@ -167,6 +225,21 @@ const NV_EXCLUDED = new Set([
   'NON-RESIDENT BROKER OF VIATICAL SETTLEMENTS',
   'INDEPENDENT ADJUSTER',
   'PUBLIC ADJUSTER',
+  'RESIDENT MOTOR VEHICLE DAMAGE APPRAISER',
+  'NON RESIDENT MOTOR VEHICLE DAMAGE APPRAISER',
+  'NON-RESIDENT MOTOR VEHICLE DAMAGE APPRAISER',
+  'EXTERNAL REVIEW ORGANIZATION',
+  'RESIDENT THIRD PARTY ADMINISTRATOR',
+  'NON-RESIDENT THIRD PARTY ADMINISTRATOR',
+  'UTILIZATION REVIEW',
+  'SERVICE CONTRACT PROVIDER',
+  'RESIDENT BAIL AGENCY',
+  'NON-RESIDENT GENERAL AGENCY FOR BAIL',
+  'RESIDENT MOTOR CLUB AGENCY',
+  'NON-RESIDENT MOTOR CLUB AGENCY',
+  'RESIDENT FUNERAL SELLER',
+  'NON-RESIDENT FUNERAL SELLER',
+  'RESIDENT CEMETERY SELLER',
 ]);
 const NV_CORE = new Set<string>([
   'CASUALTY',
@@ -174,12 +247,19 @@ const NV_CORE = new Set<string>([
   'PROPERTY AND CASUALTY',
   'PROPERTY & CASUALTY',
   'LIFE',
+  'HEALTH',
   'ACCIDENT & HEALTH',
   'ACCIDENT AND HEALTH',
   'ACCIDENT & HEALTH OR SICKNESS',
   'ACCIDENT AND HEALTH OR SICKNESS',
   'PERSONAL LINES',
   'VARIABLE LIFE',
+  'VARIABLE ANNUITIES',
+  'VAR. ANNUITIES/VAR. LIFE',
+  'VAR. ANNUITIES / VAR. LIFE',
+  'VAR. ANNUITIES',
+  'VAR. LIFE',
+  'VAR ANNUITIES/VAR LIFE',
 ]);
 const NV_LIMITED = new Set([
   'LIMITED LINES',
@@ -287,22 +367,49 @@ function collectPresented(values: Array<string | null | undefined> | null | unde
   return out;
 }
 
+/** Known Florida non-core classes. Person-grain producer TYCL stays unknown so Health stays unresolved. */
+function floridaKnownExcluded(token: string, norm: string): boolean {
+  if (norm.includes('CREDIT UNION') || norm.includes('CHARTER')) return false;
+  if (FL_EXCLUDED.has(norm) || (norm.includes('WARRANTY') && !norm.includes('TITLE'))) return true;
+  if (norm.includes('ADJUSTING FIRM')) return true;
+  const tycl = classifyFlDfsTycl(token);
+  if (tycl.confidence === 'REVIEW_REQUIRED') return false;
+  if (tycl.subtype === 'MGA') return true;
+  if (
+    tycl.namespace === 'warranty' ||
+    tycl.namespace === 'adjuster' ||
+    tycl.namespace === 'bail_bond' ||
+    tycl.namespace === 'surplus_lines' ||
+    tycl.namespace === 'limited_lines'
+  ) {
+    return true;
+  }
+  return tycl.namespace === 'title' && tycl.grain === 'person';
+}
+
 function roleForToken(jurisdiction: string, token: string): TokenRole {
   const norm = normalizeClassToken(token);
   if (!norm) return 'unknown';
   if (jurisdiction === 'FL') {
     if (FL_AGENCY.has(norm)) return 'agency';
     if (FL_TITLE.has(norm)) return 'title';
-    if (FL_EXCLUDED.has(norm) || (norm.includes('WARRANTY') && !norm.includes('TITLE'))) return 'excluded';
-    if (norm.includes('ADJUSTING FIRM')) return 'excluded';
+    if (floridaKnownExcluded(token, norm)) return 'excluded';
     return 'unknown';
   }
   if (jurisdiction === 'TX') {
     if (TX_AGENCY.has(norm)) return 'agency';
     if (TX_TITLE.has(norm)) return 'title';
-    if (TX_UNAPPROVED_TITLE.has(norm)) return 'unknown';
-    if (TX_EXCLUDED.has(norm)) return 'excluded';
-    if (norm.includes('SURPLUS') || norm.includes('REINSURANCE') || norm === 'MANAGING GENERAL AGENCY') {
+    if (TX_UNAPPROVED_TITLE.has(norm) || TX_EXCLUDED.has(norm)) return 'excluded';
+    if (
+      norm.includes('SURPLUS') ||
+      norm.includes('REINSURANCE') ||
+      norm === 'MANAGING GENERAL AGENCY' ||
+      norm.includes('LIFE STLMT') ||
+      norm.includes('LIFE STLMNT') ||
+      norm.includes('LIFE SETTLEMENT') ||
+      norm.includes('DISCOUNT HTHCARE') ||
+      norm.includes('DISCOUNT HEALTH')
+    ) {
       return 'excluded';
     }
     return 'unknown';
@@ -328,6 +435,7 @@ function roleForToken(jurisdiction: string, token: string): TokenRole {
 function reduceRoles(roles: TokenRole[]): DiscoveryClass {
   if (roles.includes('agency')) return 'agency';
   if (roles.includes('title')) return 'title';
+  if (roles.includes('excluded')) return 'excluded';
   if (roles.length === 0 || roles.includes('unknown') || roles.includes('ignored')) return 'held';
   return 'excluded';
 }
@@ -365,16 +473,36 @@ function classifyNevada(
   residency: DiscoveryResidency
 ): DiscoveryClass {
   const norms = nevadaLicenseTokens(licenseTypes, qualifications).map(normalizeClassToken).filter(Boolean);
+  if (norms.some((token) => NV_TITLE.has(token))) return 'title';
   const producer = norms.filter((token) => token.includes('PRODUCER FIRM'));
   const residentFirm =
     producer.some((token) => token === 'RESIDENT PRODUCER FIRM' || token.startsWith('RESIDENT ')) ||
     (residency === 'resident' &&
       producer.some((token) => !token.includes('NON-RESIDENT') && !token.includes('NONRESIDENT')));
+  if (residentFirm) return 'agency';
+  const knownNonCore = norms.some(
+    (token) =>
+      NV_UNAPPROVED_TITLE.has(token) ||
+      token.includes('TITLE PLANT') ||
+      NV_EXCLUDED.has(token) ||
+      token.includes('SURPLUS') ||
+      token.includes('MANAGING GENERAL') ||
+      token.includes('REINSURANCE') ||
+      token.includes('ADJUSTER') ||
+      token.includes('THIRD PARTY ADMINISTRATOR') ||
+      token.includes('SERVICE CONTRACT') ||
+      token.includes('BAIL') ||
+      token.includes('MOTOR CLUB') ||
+      token.includes('FUNERAL') ||
+      token.includes('CEMETERY') ||
+      token.includes('UTILIZATION REVIEW') ||
+      token.includes('DAMAGE APPRAISER') ||
+      token.includes('EXTERNAL REVIEW')
+  );
+  if (knownNonCore) return 'excluded';
   const nonResidentFirm =
     producer.some((token) => token.includes('NON-RESIDENT') || token.includes('NONRESIDENT')) ||
     (residency === 'non_resident' && producer.length > 0 && !residentFirm);
-
-  if (residentFirm) return 'agency';
 
   if (nonResidentFirm) {
     const productQualifications = nevadaProductQualifications(licenseTypes, qualifications);
@@ -383,20 +511,6 @@ function classifyNevada(
     return 'held';
   }
 
-  if (norms.some((token) => NV_TITLE.has(token))) return 'title';
-  if (norms.some((token) => NV_UNAPPROVED_TITLE.has(token))) return 'held';
-  if (
-    norms.some(
-      (token) =>
-        NV_EXCLUDED.has(token) ||
-        token.includes('SURPLUS') ||
-        token.includes('MANAGING GENERAL') ||
-        token.includes('REINSURANCE') ||
-        token.includes('ADJUSTER')
-    )
-  ) {
-    return 'excluded';
-  }
   if (norms.some((token) => isNvLimitedQualification(token))) return 'excluded';
   return 'held';
 }
@@ -428,11 +542,7 @@ function classifyTokens(input: DiscoveryInput, jurisdiction: string | null, toke
 function isFlattenedFloridaAuthority(token: string): boolean {
   if (roleForToken('FL', token) !== 'unknown') return false;
   const tycl = classifyFlDfsTycl(token);
-  return (
-    tycl.confidence !== 'REVIEW_REQUIRED' &&
-    tycl.grain === 'person' &&
-    (tycl.namespace === 'producer' || tycl.namespace === 'limited_lines')
-  );
+  return tycl.confidence !== 'REVIEW_REQUIRED' && tycl.grain === 'person' && tycl.namespace === 'producer';
 }
 
 function classificationEvidenceFor(

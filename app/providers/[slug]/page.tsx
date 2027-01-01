@@ -19,6 +19,11 @@ import { JsonLd } from '@/lib/seo/json-ld';
 import { buildInsuranceAgencySchema } from '@/lib/seo/schemas';
 import { buildWebPageJsonLd } from '@/lib/seo/research-seo';
 import { decideFromProvider } from '@/lib/national/classification/discovery-policy';
+import {
+  discoveryProjectionActive,
+  discoveryRobotsNoIndex,
+} from '@/lib/national/classification/discovery-projection-gate';
+import { loadProfileDiscoveryProjection } from '@/lib/national/classification/discovery-projection-read';
 import nextDynamic from 'next/dynamic';
 import { INSURANCE_TYPES, US_STATES } from '@/lib/constants';
 import { StarRating } from '@/components/star-rating';
@@ -129,7 +134,8 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
     }
     const trust = resolveProviderTrustState(provider);
     const verified = canShowAsVerified(trust);
-    const discovery = decideFromProvider(provider);
+    const projectionActive = discoveryProjectionActive();
+    const projection = projectionActive ? await loadProfileDiscoveryProjection(provider.id) : null;
     const og = verified
       ? shareRouteOgImage(
           `/providers/${slug}`,
@@ -142,7 +148,7 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
         provider.short_description ??
         `Research ${provider.name} in ${provider.city}, ${provider.state}. Re-check licenses on official state tools.`,
       path: `/providers/${slug}`,
-      noIndex: !verified || !discovery.indexable,
+      noIndex: !verified || discoveryRobotsNoIndex(projectionActive, projection),
       imageUrl: og?.url,
       imageAlt: og?.alt,
     });

@@ -173,7 +173,59 @@ export type Database = {
           created_at?: string;
           updated_at?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: 'provider_discovery_membership_provider_id_fkey';
+            columns: ['id'];
+            isOneToOne: false;
+            referencedRelation: 'provider_discovery_membership';
+            referencedColumns: ['provider_id'];
+          },
+        ];
+      };
+      provider_discovery_membership: {
+        Row: {
+          provider_id: string;
+          jurisdiction: string;
+          discovery_class: 'agency' | 'title' | 'excluded' | 'held' | 'unresolved' | 'producer';
+          classification_evidence: 'class' | 'loa_only' | 'absent';
+          license_numbers_folded: string[];
+          source_table: string;
+          source_record_id: string;
+          policy_version: string;
+          projected_at: string;
+        };
+        Insert: {
+          provider_id: string;
+          jurisdiction: string;
+          discovery_class: 'agency' | 'title' | 'excluded' | 'held' | 'unresolved' | 'producer';
+          classification_evidence: 'class' | 'loa_only' | 'absent';
+          license_numbers_folded?: string[];
+          source_table: string;
+          source_record_id: string;
+          policy_version: string;
+          projected_at?: string;
+        };
+        Update: {
+          provider_id?: string;
+          jurisdiction?: string;
+          discovery_class?: 'agency' | 'title' | 'excluded' | 'held' | 'unresolved' | 'producer';
+          classification_evidence?: 'class' | 'loa_only' | 'absent';
+          license_numbers_folded?: string[];
+          source_table?: string;
+          source_record_id?: string;
+          policy_version?: string;
+          projected_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'provider_discovery_membership_provider_id_fkey';
+            columns: ['provider_id'];
+            isOneToOne: false;
+            referencedRelation: 'providers';
+            referencedColumns: ['id'];
+          },
+        ];
       };
       reviews: {
         Row: {

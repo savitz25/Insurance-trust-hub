@@ -7,6 +7,8 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import assert from 'node:assert/strict';
 import {
+  APPROVED_DISCOVERY_MEMBERSHIP_COUNTS,
+  DISCOVERY_POLICY_VERSION,
   decideDiscovery,
   decideFromProvider,
   discoverySafeCategories,
@@ -21,6 +23,19 @@ import {
   type DiscoveryDecision,
   type DiscoveryInput,
 } from '../lib/national/classification/discovery-policy';
+import {
+  discoveryProjectionActive,
+  discoveryRobotsNoIndex,
+  membershipKeepsProfileIndexable,
+} from '../lib/national/classification/discovery-projection-gate';
+import {
+  BBS_INSURANCE_PROVIDER_ID,
+  FIRST_WIN_INSURANCE_PROVIDER_ID,
+  MENLO_TEST_PROVIDER_ID,
+  OPERO_MENLO_PROVIDER_ID,
+  applyApprovedManualMemberships,
+  isApprovedManualProvider,
+} from '../lib/national/classification/manual-exceptions';
 import {
   consumerDiscoveryLicenseOrClause,
   exactLicenseSearchOrClause,
@@ -114,6 +129,22 @@ check('Florida agency, title, and unmapped', () => {
     }).discoveryClass,
     'agency'
   );
+  for (const type of [
+    'MANAGING GENERAL AGENT',
+    'REINSURANCE INTERMEDIARY BROKER',
+    'BAIL BOND AGENCY LICENSE',
+    'PORTABLE ELECTRONICS OR EYEWEAR - AGENT',
+    'CREDIT',
+    'RESIDENT TRAVEL INSURANCE',
+    'NON RESIDENT MOTOR VEHICLE RENTAL',
+    'TITLE AGENT',
+  ]) {
+    assert.equal(decision({ jurisdiction: 'FL', licenseTypes: [type] }).discoveryClass, 'excluded', type);
+  }
+  assert.equal(
+    decision({ jurisdiction: 'FL', licenseTypes: ['CREDIT UNION CHARTER'] }).discoveryClass,
+    'held'
+  );
   assert.equal(
     decision({
       jurisdiction: 'FL',
@@ -135,7 +166,7 @@ check('Texas agency, title, and known non-agency classes', () => {
   }
   assert.equal(decision({ jurisdiction: 'TX', licenseTypes: ['Title Agency'] }).discoveryClass, 'title');
   const direct = decision({ jurisdiction: 'TX', licenseTypes: ['Title Direct Operations'] });
-  assert.equal(direct.discoveryClass, 'held');
+  assert.equal(direct.discoveryClass, 'excluded');
   assert.notEqual(direct.discoveryClass, 'title');
   assert.equal(direct.generalAgencyDiscovery, false);
   assert.equal(direct.indexable, false);
@@ -154,11 +185,24 @@ check('Texas agency, title, and known non-agency classes', () => {
     'Reinsurance Broker',
     'Adjuster',
     'LI Agy Not Exceeding $25,000',
+    'Discount Hthcare Prgm Oper Reg',
+    'Life Stlmnt Broker',
+    'Life Stlmnt Provider',
+    'Life Stlmnt LE Estimator',
   ]) {
     const result = decision({ jurisdiction: 'TX', licenseTypes: [type] });
+    assert.equal(result.discoveryClass, 'excluded', type);
     assert.equal(result.generalAgencyDiscovery, false, type);
     assert.notEqual(result.discoveryClass, 'agency', type);
+    assert.notEqual(result.discoveryClass, 'held', type);
   }
+  assert.equal(
+    decision({
+      jurisdiction: 'TX',
+      licenseTypes: ['Title Direct Operations', 'Casualty'],
+    }).discoveryClass,
+    'excluded'
+  );
 });
 
 check('Nevada resident firms are not held for missing non-resident qualifications', () => {
@@ -243,7 +287,7 @@ check('Nevada non-resident firms need a core qualification', () => {
     'title'
   );
   const plant = decision({ jurisdiction: 'NV', licenseTypes: ['Non-Resident Title Plant'] });
-  assert.equal(plant.discoveryClass, 'held');
+  assert.equal(plant.discoveryClass, 'excluded');
   assert.notEqual(plant.discoveryClass, 'title');
   assert.equal(plant.generalAgencyDiscovery, false);
   assert.equal(plant.indexable, false);
@@ -257,6 +301,32 @@ check('Nevada non-resident firms need a core qualification', () => {
   assert.equal(
     decision({ jurisdiction: 'NV', licenseTypes: ['Non-Resident Surplus Lines Broker'] }).generalAgencyDiscovery,
     false
+  );
+  assert.equal(
+    decision({
+      jurisdiction: 'NV',
+      licenseTypes: ['Non-Resident Producer Firm'],
+      qualifications: ['Health'],
+      residency: 'non_resident',
+    }).discoveryClass,
+    'agency'
+  );
+  assert.equal(
+    decision({
+      jurisdiction: 'NV',
+      licenseTypes: ['Non-Resident Producer Firm'],
+      qualifications: ['Var. Annuities/Var. Life'],
+      residency: 'non_resident',
+    }).discoveryClass,
+    'agency'
+  );
+  assert.equal(
+    decision({
+      jurisdiction: 'NV',
+      licenseTypes: ['Non-Resident Title Plant'],
+      qualifications: ['Casualty'],
+    }).discoveryClass,
+    'excluded'
   );
 });
 
@@ -296,6 +366,23 @@ check('Ohio evaluates every semicolon token and ignores a generic Agency label',
   );
   assert.equal(stored.every((entry) => entry.license_number === 'OH100001'), true);
   assert.equal(stored.some((entry) => entry.type === 'Agency'), false);
+  assert.equal(
+    decision({ jurisdiction: 'OH', licenseTypes: ['Third Party Administrator'] }).discoveryClass,
+    'excluded'
+  );
+  assert.equal(
+    decision({ jurisdiction: 'OH', licenseTypes: ['Public Insurance Adjuster'] }).discoveryClass,
+    'excluded'
+  );
+  assert.equal(
+    decision({ jurisdiction: 'OH', licenseTypes: ['Third Party Administrator; Major Lines'] }).discoveryClass,
+    'agency'
+  );
+  assert.equal(
+    decision({ jurisdiction: 'OH', licenseTypes: ['Limited Lines; Agency'] }).discoveryClass,
+    'excluded'
+  );
+  assert.equal(decision({ jurisdiction: 'OH', licenseTypes: ['Temporary'] }).discoveryClass, 'held');
 });
 
 check('Mississippi and Vermont producer records stay neutral', () => {
@@ -647,7 +734,10 @@ check('badge says License on record and sitemap providers stay empty', () => {
   const badge = readFileSync(resolve(process.cwd(), 'lib/insurance/verification-levels.ts'), 'utf8');
   assert.equal(badge.includes('State license verified'), false);
   const profile = readFileSync(resolve(process.cwd(), 'app/providers/[slug]/page.tsx'), 'utf8');
-  assert.match(profile, /noIndex: !verified \|\| !discovery\.indexable/);
+  assert.match(profile, /noIndex: !verified \|\| discoveryRobotsNoIndex\(projectionActive, projection\)/);
+  assert.equal(profile.includes('!discovery.indexable'), false);
+  assert.match(profile, /discoveryProjectionActive\(\)/);
+  assert.match(profile, /loadProfileDiscoveryProjection/);
   assert.match(profile, /Business license class is not stored on this listing/);
   assert.match(profile, /discovery\.schemaType === 'InsuranceAgency'/);
   assert.match(profile, /buildWebPageJsonLd/);
@@ -705,6 +795,172 @@ check('read-model proposal is unexecuted and does not widen title eligibility', 
   assert.equal(sql.toLowerCase().includes('join public.dfs_license_raw'), false);
   assert.equal(sql.toLowerCase().includes('update public.providers'), false);
   assert.equal(/\b(insert|delete|alter)\b/i.test(sql), false);
+});
+
+check('flag off cannot deindex a profile from an in-memory decision', () => {
+  assert.equal(DISCOVERY_POLICY_VERSION, 'ins-thunderstorm-001a-r4.1');
+  const counts = APPROVED_DISCOVERY_MEMBERSHIP_COUNTS;
+  assert.equal(
+    counts.floridaAgencies + counts.texasAgencies + counts.nevadaAgencies + counts.ohioAgencies,
+    counts.eligibleAgencyMemberships
+  );
+  assert.equal(counts.eligibleAgencyMemberships, 120851);
+  assert.equal(counts.mississippiProducers + counts.vermontProducers, counts.producerMemberships);
+  assert.equal(counts.producerMemberships, 855);
+  assert.equal(counts.heldCensus, 9);
+  assert.equal(discoveryProjectionActive({}), false);
+  assert.equal(
+    discoveryProjectionActive({ INS_THUNDERSTORM_001A_DISCOVERY_PROJECTION: 'true' }),
+    false
+  );
+  assert.equal(
+    discoveryProjectionActive({ INS_THUNDERSTORM_001A_DISCOVERY_PROJECTION: 'AUTHORIZED' }),
+    false
+  );
+  assert.equal(
+    discoveryProjectionActive({ INS_THUNDERSTORM_001A_DISCOVERY_PROJECTION: 'authorized' }),
+    true
+  );
+  const held = decision({ jurisdiction: 'FL', licenseTypes: ['NOT A REAL CLASS'] });
+  const excluded = decision({ jurisdiction: 'TX', licenseTypes: ['Title Direct Operations'] });
+  const ohioAgencyLabel = decision({ jurisdiction: 'OH', licenseTypes: ['Agency'] });
+  const missingNevadaQualifications = decision({
+    jurisdiction: 'NV',
+    licenseTypes: ['Non-Resident Producer Firm'],
+    qualifications: [],
+    residency: 'non_resident',
+  });
+  for (const sample of [held, excluded, ohioAgencyLabel, missingNevadaQualifications]) {
+    assert.equal(sample.indexable, false);
+    assert.equal(discoveryRobotsNoIndex(false, { status: 'ready', indexable: sample.indexable }), false);
+  }
+  assert.equal(discoveryRobotsNoIndex(true, null), false);
+  assert.equal(discoveryRobotsNoIndex(true, { status: 'absent', indexable: false }), false);
+  assert.equal(discoveryRobotsNoIndex(true, { status: 'inactive', indexable: false }), false);
+  assert.equal(discoveryRobotsNoIndex(true, { status: 'ready', indexable: true }), false);
+  assert.equal(discoveryRobotsNoIndex(true, { status: 'ready', indexable: false }), true);
+  assert.equal(membershipKeepsProfileIndexable([]), true);
+  assert.equal(membershipKeepsProfileIndexable(null), true);
+  assert.equal(
+    membershipKeepsProfileIndexable([
+      { discoveryClass: 'agency' },
+      { discoveryClass: 'producer' },
+    ]),
+    true
+  );
+  assert.equal(
+    membershipKeepsProfileIndexable([
+      { discoveryClass: 'title' },
+      { discoveryClass: 'excluded' },
+    ]),
+    true
+  );
+  assert.equal(
+    membershipKeepsProfileIndexable([
+      { discoveryClass: 'agency' },
+      { discoveryClass: 'held' },
+    ]),
+    true
+  );
+  assert.equal(membershipKeepsProfileIndexable([{ discoveryClass: 'producer' }]), true);
+  assert.equal(membershipKeepsProfileIndexable([{ discoveryClass: 'unresolved' }]), true);
+  assert.equal(
+    membershipKeepsProfileIndexable([{ discoveryClass: 'held' }, { discoveryClass: 'excluded' }]),
+    false
+  );
+  const gate = readFileSync(
+    resolve(process.cwd(), 'lib/national/classification/discovery-projection-gate.ts'),
+    'utf8'
+  );
+  assert.match(gate, /INS_THUNDERSTORM_001A_DISCOVERY_PROJECTION/);
+  assert.match(gate, /=== 'authorized'/);
+  assert.equal(gate.includes('NEXT_PUBLIC'), false);
+  const queries = readFileSync(resolve(process.cwd(), 'lib/providers/queries.ts'), 'utf8');
+  assert.match(queries, /discoveryProjectionActive\(\)/);
+  assert.match(queries, /applyConsumerDiscoveryLicenseFilter/);
+  assert.equal(queries.includes('expressibleGeneralAgencyOrClause'), false);
+  assert.equal(queries.includes('unstable_cache'), false);
+  assert.match(queries, /provider_discovery_membership!inner/);
+  const operated = applyApprovedManualMemberships(OPERO_MENLO_PROVIDER_ID, [
+    {
+      jurisdiction: 'CA',
+      discoveryClass: 'excluded',
+      classificationEvidence: 'class',
+      sourceTable: 'tdi_producers',
+      sourceRecordId: 'source-row',
+    },
+  ]);
+  assert.equal(operated.find((row) => row.jurisdiction === 'TX')?.discoveryClass, 'agency');
+  assert.equal(operated.find((row) => row.jurisdiction === 'VT')?.discoveryClass, 'producer');
+  assert.equal(operated.find((row) => row.jurisdiction === 'CA')?.discoveryClass, 'excluded');
+  assert.equal(isApprovedManualProvider(MENLO_TEST_PROVIDER_ID), false);
+  const unchanged = applyApprovedManualMemberships(MENLO_TEST_PROVIDER_ID, operated);
+  assert.equal(unchanged.find((row) => row.jurisdiction === 'CA')?.discoveryClass, 'excluded');
+  assert.deepEqual(applyApprovedManualMemberships(BBS_INSURANCE_PROVIDER_ID, []), []);
+  assert.deepEqual(applyApprovedManualMemberships(FIRST_WIN_INSURANCE_PROVIDER_ID, []), []);
+  const heldManual = applyApprovedManualMemberships(BBS_INSURANCE_PROVIDER_ID, [
+    {
+      jurisdiction: 'FL',
+      discoveryClass: 'agency',
+      classificationEvidence: 'class',
+      sourceTable: 'dfs_producers',
+      sourceRecordId: 'row',
+    },
+  ]);
+  assert.equal(heldManual[0]?.discoveryClass, 'held');
+  assert.equal(heldManual[0]?.sourceTable, 'manual_exception');
+});
+
+check('draft SQL stays unexecuted and keeps the robots rollback compatible', () => {
+  const draftDir = resolve(process.cwd(), 'supabase/drafts/ins-thunderstorm-001a-r4');
+  const preflight = readFileSync(resolve(draftDir, '01-preflight.sql'), 'utf8');
+  const ddl = readFileSync(resolve(draftDir, '02-ddl.sql'), 'utf8');
+  const indexes = readFileSync(resolve(draftDir, '03-indexes.sql'), 'utf8');
+  const verify = readFileSync(resolve(draftDir, '04-index-verify.sql'), 'utf8');
+  const backfill = readFileSync(resolve(draftDir, '05-backfill.sql'), 'utf8');
+  const counts = readFileSync(resolve(draftDir, '06-verify-counts.sql'), 'utf8');
+  const rollback = readFileSync(resolve(draftDir, '07-rollback.sql'), 'utf8');
+  for (const file of [preflight, ddl, indexes, verify, backfill, counts, rollback]) {
+    assert.match(file, /NOT APPLIED/);
+    assert.match(file, /NOT AUTHORIZED/);
+  }
+  assert.match(preflight, /lines_of_authority/);
+  assert.match(preflight, /dfs_provider_promotions/);
+  assert.match(preflight, /not an individual dfs_license_raw row/i);
+  assert.equal(preflight.toLowerCase().includes('from public.dfs_license_raw'), false);
+  assert.equal(preflight.toLowerCase().includes('join public.dfs_license_raw'), false);
+  assert.equal(preflight.toLowerCase().includes('update public.providers'), false);
+  assert.equal(/\b(insert|delete|alter)\b/i.test(preflight), false);
+  assert.match(preflight, /58638/);
+  assert.match(preflight, /41202/);
+  assert.match(preflight, /16742/);
+  assert.match(preflight, /4269/);
+  assert.match(preflight, /120851/);
+  assert.match(preflight, /f6aaca46-793c-416c-a23e-bfd6a38213c9/);
+  assert.match(preflight, /83e94abe-2ce1-42b6-8455-ac88806ed514/);
+  assert.match(ddl, /provider_discovery_membership/);
+  assert.match(ddl, /lock_timeout/);
+  assert.match(ddl, /ENABLE ROW LEVEL SECURITY/);
+  assert.equal(ddl.toLowerCase().includes('grant select'), false);
+  assert.match(indexes, /CREATE INDEX CONCURRENTLY/);
+  assert.equal(/\bbegin\b/i.test(indexes), false);
+  assert.match(verify, /indisvalid/);
+  assert.match(verify, /DROP INDEX CONCURRENTLY/);
+  assert.match(backfill, /LIMIT 2000/);
+  assert.match(backfill, /ON CONFLICT/);
+  assert.match(backfill, /c5f1e44f-8f30-4104-a49b-7ca721ad75ad/);
+  assert.match(backfill, /dfs_producers/);
+  assert.equal(backfill.toLowerCase().includes('from public.dfs_license_raw'), false);
+  assert.match(counts, /58638/);
+  assert.match(counts, /120851/);
+  assert.match(counts, /4044/);
+  assert.match(counts, /44112/);
+  assert.match(counts, /815/);
+  assert.match(counts, /855/);
+  assert.match(rollback, /lock_timeout/);
+  assert.match(rollback, /DROP TABLE IF EXISTS public.provider_discovery_membership/);
+  assert.equal(rollback.toLowerCase().includes('license_info'), false);
+  assert.equal(rollback.toLowerCase().includes('update public.providers'), false);
 });
 
 if (errors.length) {

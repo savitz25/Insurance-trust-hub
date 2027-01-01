@@ -31,6 +31,7 @@ import {
   queryIsExactLicenseLookup,
 } from '@/lib/directory/discovery-license-filter';
 import { boundPlannedDirectoryTotal } from './planned-directory-total';
+import { discoveryProjectionActive } from '@/lib/national/classification/discovery-projection-gate';
 
 /**
  * Phase 1 — public directory returns verified TrustState only.
@@ -69,15 +70,35 @@ export async function getProviders(
     // Every directory read uses a planned count. An exact count of the ZIP jsonb
     // equality, a licensed-state scan, a name ILIKE, or a county predicate is the
     // statement that hits SQLSTATE 57014 and surfaces as a providers 5xx.
+    const stateCode = filters.state?.trim().toUpperCase();
+    // Never treat a ZIP as a name/description ILIKE.
+    const nameQuery =
+      filters.query && !looksLikeZip(filters.query) ? filters.query.trim() : '';
+    const exactLicense = Boolean(nameQuery && queryIsExactLicenseLookup(nameQuery));
+    // Flag off keeps select('*') and the Florida license predicate.
+    // The membership filter is applied here, before range(), only when the
+    // projection flag is exactly `authorized`. Exact license lookup does not
+    // require an agency membership.
+    const membershipDiscovery = discoveryProjectionActive() && !exactLicense;
+
     let query = supabase
       .from('providers')
       .select('*', { count: 'planned' })
       .eq('verified', true);
 
-    const stateCode = filters.state?.trim().toUpperCase();
-    // Never treat a ZIP as a name/description ILIKE.
-    const nameQuery =
-      filters.query && !looksLikeZip(filters.query) ? filters.query.trim() : '';
+    if (membershipDiscovery) {
+      let projected = supabase
+        .from('providers')
+        .select('*, provider_discovery_membership!inner(discovery_class, jurisdiction)', {
+          count: 'planned',
+        })
+        .eq('verified', true)
+        .eq('provider_discovery_membership.discovery_class', 'agency');
+      if (stateCode && !filters.zip) {
+        projected = projected.eq('provider_discovery_membership.jurisdiction', stateCode);
+      }
+      query = projected as unknown as typeof query;
+    }
 
     if (filters.zip) {
       query = applyDirectoryZipScope(query, filters.zip);
@@ -101,7 +122,6 @@ export async function getProviders(
     } else if (filters.specialty) {
       query = query.contains('specialties', [filters.specialty]);
     }
-    const exactLicense = Boolean(nameQuery && queryIsExactLicenseLookup(nameQuery));
     if (nameQuery && !exactLicense) {
       const cityKey = recognizedDirectoryCityQuery(nameQuery);
       if (cityKey) {
@@ -117,7 +137,7 @@ export async function getProviders(
       // Held and excluded rows stay reachable by exact license. Every stored
       // license_number is eligible; containment is not limited to licenses[0].
       query = query.or(exactLicenseSearchOrClause(nameQuery));
-    } else {
+    } else if (!membershipDiscovery) {
       query = applyConsumerDiscoveryLicenseFilter(query, {
         allowAdjusting: filters.specialty === 'Public Adjuster',
       });
