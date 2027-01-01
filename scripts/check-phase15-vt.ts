@@ -38,7 +38,7 @@ if (!/ENABLE ROW LEVEL SECURITY/.test(sql)) errors.push('migration should enable
 if (!/individual/.test(sql)) errors.push('schema should allow staging individuals');
 
 const dir = read('app/directory/page.tsx');
-if (!/vtTotal > 0/.test(dir) || !/state=VT&verified=true/.test(dir)) {
+if (!/shouldShowDirectoryCountEntry\(vtCount\)/.test(dir) || !/state=VT&verified=true/.test(dir)) {
   errors.push('directory must gate VT chip on live verified count');
 }
 

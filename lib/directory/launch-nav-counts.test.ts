@@ -4,11 +4,15 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { isReadyCount, unavailableCount, type HeadCount } from '@/lib/dfs/provider-count';
 import { flLaunchCountyNavRows, launchCountiesForHubSlug } from '@/lib/dfs/launch-counties';
+import { getHubBySlug } from '@/lib/hubs/registry';
 import { launchMarketsForHubSlug as ohMarkets } from '@/lib/odi/launch-markets';
 import { launchRegionsForHubSlug as njRegions } from '@/lib/nj/launch-regions';
 import {
   DIRECTORY_LAUNCH_NAV_WIRED,
   DIRECTORY_NAV_MAX_IN_FLIGHT,
+  DIRECTORY_NAV_READY_TIMEOUT_MS,
+  FL_ORLANDO_METRO_COUNTY_IDS,
+  FL_TAMPA_METRO_COUNTY_IDS,
   directoryLaunchNavSpecs,
   loadDirectoryLaunchNav,
   marketIdsForNavHub,
@@ -43,8 +47,10 @@ test('count-only navigation is wired and the ZIP fast path is unchanged', () => 
   assert.ok(page.indexOf('ZIP location needs clarification') < page.indexOf('await loadDirectoryLaunchNav()'));
   assert.match(page, /verifiedOnly: true/);
   assert.match(page, /DirectoryPagination/);
-  assert.match(page, /njTotal > 0/);
-  assert.match(page, /ncTotal > 0/);
+  assert.match(page, /shouldShowDirectoryCountEntry\(njCount\)/);
+  assert.match(page, /shouldShowDirectoryCountEntry\(ncCount\)/);
+  assert.equal(page.includes('? njCount.value : 0'), false);
+  assert.equal(page.includes('? ncCount.value : 0'), false);
   assert.match(page, /state=FL&verified=true/);
   assert.match(page, /state=TX&verified=true/);
   assert.match(page, /state=OH&verified=true/);
@@ -56,6 +62,9 @@ test('count-only navigation is wired and the ZIP fast path is unchanged', () => 
   assert.equal(loader.includes("from('providers')"), false);
   assert.equal(loader.includes('select('), false);
   assert.match(loader, /DIRECTORY_NAV_MAX_IN_FLIGHT/);
+  assert.match(loader, /DIRECTORY_NAV_READY_TIMEOUT_MS/);
+  assert.equal(loader.includes('unstable_cache'), false);
+  assert.equal(loader.includes('revalidate'), false);
 });
 
 test('every published nav hub resolves at least one count id', () => {
@@ -70,6 +79,14 @@ test('every published nav hub resolves at least one count id', () => {
   const counties = flLaunchCountyNavRows();
   assert.ok(counties.length > 0);
   for (const county of counties) {
+    if (!['miami_dade', 'broward', 'palm_beach', 'duval'].includes(county.id)) {
+      assert.equal(
+        specs.some((row) => row.group === 'fl' && row.key === county.id),
+        false,
+        county.id
+      );
+      continue;
+    }
     const spec = specs.find((row) => row.group === 'fl' && row.key === county.id);
     assert.ok(spec, county.id);
     assert.equal(spec.kind, 'county');
@@ -126,10 +143,17 @@ test('count-only nav matches the current hub list and does not invent zeros', as
   };
 
   const nav = await loadDirectoryLaunchNav(client);
-  const counties = flLaunchCountyNavRows();
   assert.deepEqual(
-    nav.rows.fl.slice(0, counties.length).map((row) => [row.key, row.hubSlug, row.hubHref, row.kind]),
-    counties.map((row) => [row.id, row.hubSlug, row.hubHref, 'county'])
+    nav.rows.fl.map((row) => [row.key, row.hubSlug, row.hubHref, row.kind]),
+    [
+      ['miami_dade', 'miami-dade', '/hubs/florida/miami-dade', 'county'],
+      ['broward', 'broward-county', '/hubs/florida/broward-county', 'county'],
+      ['palm_beach', 'palm-beach-county', '/hubs/florida/palm-beach-county', 'county'],
+      ['duval', 'jacksonville', '/hubs/florida/jacksonville', 'county'],
+      ['tampa-metro', 'tampa', '/hubs/florida/tampa', 'aggregate'],
+      ['orlando-metro', 'orlando', '/hubs/florida/orlando', 'aggregate'],
+      ['south-florida', 'miami-fort-lauderdale', '/hubs/south-florida', 'aggregate'],
+    ]
   );
   const south = nav.rows.fl[nav.rows.fl.length - 1]!;
   assert.equal(south.key, 'south-florida');
@@ -284,6 +308,99 @@ test('stale ready counts pass through and failures stay unavailable', async () =
   assert.equal(isReadyCount(duval.total), false);
   assert.equal('value' in duval.total, false);
   assert.equal(duval.hubHref.includes('jacksonville'), true);
+});
+
+test('Tampa and Orlando directory rows use metro pages and metro totals', async () => {
+  for (const slug of [
+    'hillsborough',
+    'pinellas',
+    'pasco',
+    'orange',
+    'osceola',
+    'seminole',
+    'hillsborough-county',
+    'pinellas-county',
+    'pasco-county',
+    'orange-county',
+    'osceola-county',
+    'seminole-county',
+  ]) {
+    assert.equal(getHubBySlug('florida', slug), undefined, slug);
+  }
+  assert.ok(getHubBySlug('florida', 'tampa'));
+  assert.ok(getHubBySlug('florida', 'orlando'));
+
+  const asOf = Date.now();
+  const countyValues: Record<string, number> = {
+    hillsborough: 10,
+    pinellas: 20,
+    pasco: 30,
+    orange: 4,
+    osceola: 5,
+    seminole: 6,
+  };
+  const client: NavCountClient = {
+    stateCount: async () => ready(1, asOf),
+    structuredCount: async (state, _field, ids) => {
+      if (state === 'FL' && ids.length === 1 && countyValues[ids[0]!]) {
+        return ready(countyValues[ids[0]!]!, asOf);
+      }
+      return ready(1, asOf);
+    },
+  };
+  const nav = await loadDirectoryLaunchNav(client);
+  assert.equal(
+    nav.rows.fl.some((row) =>
+      ['hillsborough', 'pinellas', 'pasco', 'orange', 'osceola', 'seminole'].includes(row.key)
+    ),
+    false
+  );
+  const tampa = nav.rows.fl.find((row) => row.key === 'tampa-metro');
+  const orlando = nav.rows.fl.find((row) => row.key === 'orlando-metro');
+  assert.ok(tampa);
+  assert.ok(orlando);
+  assert.equal(tampa.displayName, 'Tampa Bay metro');
+  assert.equal(tampa.hubHref, '/hubs/florida/tampa');
+  assert.equal(tampa.kind, 'aggregate');
+  assert.equal(isReadyCount(tampa.total) && tampa.total.value, 60);
+  assert.equal(orlando.displayName, 'Orlando metro');
+  assert.equal(orlando.hubHref, '/hubs/florida/orlando');
+  assert.equal(orlando.kind, 'aggregate');
+  assert.equal(isReadyCount(orlando.total) && orlando.total.value, 15);
+  assert.deepEqual([...FL_TAMPA_METRO_COUNTY_IDS], ['hillsborough', 'pinellas', 'pasco']);
+  assert.deepEqual([...FL_ORLANDO_METRO_COUNTY_IDS], ['orange', 'osceola', 'seminole']);
+});
+
+test('directory nav waits for slow counts and falls back to unavailable on timeout', async () => {
+  assert.equal(DIRECTORY_NAV_READY_TIMEOUT_MS > 0, true);
+  const asOf = Date.now();
+  const slow: NavCountClient = {
+    stateCount: async () => {
+      await delay(40);
+      return ready(8, asOf);
+    },
+    structuredCount: async () => {
+      await delay(40);
+      return ready(3, asOf);
+    },
+  };
+  const readyNav = await loadDirectoryLaunchNav(slow, { timeoutMs: 3_000 });
+  assert.equal(isReadyCount(readyNav.states.FL) && readyNav.states.FL.value, 8);
+  const miami = readyNav.rows.fl.find((row) => row.key === 'miami_dade');
+  assert.ok(miami && isReadyCount(miami.total));
+  assert.equal(miami.total.value, 3);
+
+  const hung: NavCountClient = {
+    stateCount: () => new Promise(() => {}),
+    structuredCount: () => new Promise(() => {}),
+  };
+  const timedOut = await loadDirectoryLaunchNav(hung, { timeoutMs: 40 });
+  assert.equal(isReadyCount(timedOut.states.NC), false);
+  assert.equal('value' in timedOut.states.NC, false);
+  for (const row of timedOut.rows.fl) {
+    assert.equal(isReadyCount(row.total), false);
+    assert.equal('value' in row.total, false);
+  }
 });
 
 test('concurrent count reads stay at or under four', async () => {

@@ -24,8 +24,13 @@ import {
   directoryEmptyCopy,
 } from '@/lib/research/empty-inventory';
 import { loadDirectoryLaunchNav } from '@/lib/directory/launch-nav-counts';
+import { shouldShowDirectoryCountEntry } from '@/lib/directory/count-visibility';
 import { DirectorySpecialtyChips } from '@/components/directory-specialty-chips';
-import { isReadyCount, unavailableCount, type HeadCount } from '@/lib/dfs/provider-count';
+import {
+  DirectoryHubCountRow,
+  DirectoryStateCountChip,
+} from '@/components/directory-count-entry';
+import { unavailableCount, type HeadCount } from '@/lib/dfs/provider-count';
 import { HeadCountValue } from '@/components/head-count-value';
 import {
   getDirectoryStateIntro,
@@ -205,24 +210,24 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
   const maCount = nav?.states.MA ?? missed;
   const msCount = nav?.states.MS ?? missed;
   const njCount = nav?.states.NJ ?? missed;
-  const flTotal = isReadyCount(flCount) ? flCount.value : 0;
-  const txTotal = isReadyCount(txCount) ? txCount.value : 0;
-  const ohTotal = isReadyCount(ohCount) ? ohCount.value : 0;
-  const ncTotal = isReadyCount(ncCount) ? ncCount.value : 0;
-  const nvTotal = isReadyCount(nvCount) ? nvCount.value : 0;
-  const vtTotal = isReadyCount(vtCount) ? vtCount.value : 0;
-  const maTotal = isReadyCount(maCount) ? maCount.value : 0;
-  const msTotal = isReadyCount(msCount) ? msCount.value : 0;
-  const njTotal = isReadyCount(njCount) ? njCount.value : 0;
-  const launchRows = nav && flTotal > 0 ? nav.rows.fl : [];
-  const txHubRows = nav && txTotal > 0 ? nav.rows.tx : [];
-  const ohHubRows = nav && ohTotal > 0 ? nav.rows.oh : [];
-  const njHubRows = nav && njTotal > 0 ? nav.rows.nj : [];
-  const ncHubRows = nav && ncTotal > 0 ? nav.rows.nc : [];
-  const nvHubRows = nav && nvTotal > 0 ? nav.rows.nv : [];
-  const vtHubRows = nav && vtTotal > 0 ? nav.rows.vt : [];
-  const maHubRows = nav && maTotal > 0 ? nav.rows.ma : [];
-  const msHubRows = nav && msTotal > 0 ? nav.rows.ms : [];
+  const showFlNav = Boolean(nav) && shouldShowDirectoryCountEntry(flCount);
+  const showTxNav = Boolean(nav) && shouldShowDirectoryCountEntry(txCount);
+  const showOhNav = Boolean(nav) && shouldShowDirectoryCountEntry(ohCount);
+  const showNcNav = Boolean(nav) && shouldShowDirectoryCountEntry(ncCount);
+  const showNvNav = Boolean(nav) && shouldShowDirectoryCountEntry(nvCount);
+  const showVtNav = Boolean(nav) && shouldShowDirectoryCountEntry(vtCount);
+  const showMaNav = Boolean(nav) && shouldShowDirectoryCountEntry(maCount);
+  const showMsNav = Boolean(nav) && shouldShowDirectoryCountEntry(msCount);
+  const showNjNav = Boolean(nav) && shouldShowDirectoryCountEntry(njCount);
+  const launchRows = nav?.rows.fl ?? [];
+  const txHubRows = nav?.rows.tx ?? [];
+  const ohHubRows = nav?.rows.oh ?? [];
+  const njHubRows = nav?.rows.nj ?? [];
+  const ncHubRows = nav?.rows.nc ?? [];
+  const nvHubRows = nav?.rows.nv ?? [];
+  const vtHubRows = nav?.rows.vt ?? [];
+  const maHubRows = nav?.rows.ma ?? [];
+  const msHubRows = nav?.rows.ms ?? [];
   const browsingTx = state === 'TX';
   const browsingOh = state === 'OH';
   const browsingNj = state === 'NJ';
@@ -306,125 +311,69 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
           . We publish only after an official state license check. Not paid placement.
         </p>
         <div className="mt-4 flex flex-wrap gap-2" role="navigation" aria-label="Verified state filters">
-          {flTotal > 0 ? (
-            <Link
+          {showFlNav ? (
+            <DirectoryStateCountChip
               href="/directory?state=FL&verified=true"
-              className={
-                browsingFl
-                  ? 'inline-flex rounded-full border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground'
-                  : 'inline-flex rounded-full border border-trust/30 bg-trust/5 px-3 py-1.5 text-xs font-semibold text-trust hover:bg-trust/10'
-              }
-            >
-              Florida (DFS)
-              <span className="ml-1.5 tabular-nums opacity-90">
-                <HeadCountValue count={flCount} />
-              </span>
-            </Link>
+              label="Florida (DFS)"
+              count={flCount}
+              active={browsingFl}
+            />
           ) : null}
-          {txTotal > 0 ? (
-            <Link
+          {showTxNav ? (
+            <DirectoryStateCountChip
               href="/directory?state=TX&verified=true"
-              className={
-                browsingTx
-                  ? 'inline-flex rounded-full border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground'
-                  : 'inline-flex rounded-full border border-trust/30 bg-trust/5 px-3 py-1.5 text-xs font-semibold text-trust hover:bg-trust/10'
-              }
-            >
-              Texas (TDI)
-              <span className="ml-1.5 tabular-nums opacity-90">
-                <HeadCountValue count={txCount} />
-              </span>
-            </Link>
+              label="Texas (TDI)"
+              count={txCount}
+              active={browsingTx}
+            />
           ) : null}
-          {ohTotal > 0 ? (
-            <Link
+          {showOhNav ? (
+            <DirectoryStateCountChip
               href="/directory?state=OH&verified=true"
-              className={
-                browsingOh
-                  ? 'inline-flex rounded-full border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground'
-                  : 'inline-flex rounded-full border border-trust/30 bg-trust/5 px-3 py-1.5 text-xs font-semibold text-trust hover:bg-trust/10'
-              }
-            >
-              Ohio (ODI)
-              <span className="ml-1.5 tabular-nums opacity-90">
-                <HeadCountValue count={ohCount} />
-              </span>
-            </Link>
+              label="Ohio (ODI)"
+              count={ohCount}
+              active={browsingOh}
+            />
           ) : null}
-          {vtTotal > 0 ? (
-            <Link
+          {showVtNav ? (
+            <DirectoryStateCountChip
               href="/directory?state=VT&verified=true"
-              className={
-                browsingVt
-                  ? 'inline-flex rounded-full border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground'
-                  : 'inline-flex rounded-full border border-trust/30 bg-trust/5 px-3 py-1.5 text-xs font-semibold text-trust hover:bg-trust/10'
-              }
-            >
-              Vermont (VT DFR)
-              <span className="ml-1.5 tabular-nums opacity-90">
-                <HeadCountValue count={vtCount} />
-              </span>
-            </Link>
+              label="Vermont (VT DFR)"
+              count={vtCount}
+              active={browsingVt}
+            />
           ) : null}
-          {maTotal > 0 ? (
-            <Link
+          {showMaNav ? (
+            <DirectoryStateCountChip
               href="/directory?state=MA&verified=true"
-              className={
-                browsingMa
-                  ? 'inline-flex rounded-full border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground'
-                  : 'inline-flex rounded-full border border-trust/30 bg-trust/5 px-3 py-1.5 text-xs font-semibold text-trust hover:bg-trust/10'
-              }
-            >
-              Massachusetts (MA DOI)
-              <span className="ml-1.5 tabular-nums opacity-90">
-                <HeadCountValue count={maCount} />
-              </span>
-            </Link>
+              label="Massachusetts (MA DOI)"
+              count={maCount}
+              active={browsingMa}
+            />
           ) : null}
-          {msTotal > 0 ? (
-            <Link
+          {showMsNav ? (
+            <DirectoryStateCountChip
               href="/directory?state=MS&verified=true"
-              className={
-                browsingMs
-                  ? 'inline-flex rounded-full border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground'
-                  : 'inline-flex rounded-full border border-trust/30 bg-trust/5 px-3 py-1.5 text-xs font-semibold text-trust hover:bg-trust/10'
-              }
-            >
-              Mississippi (MID)
-              <span className="ml-1.5 tabular-nums opacity-90">
-                <HeadCountValue count={msCount} />
-              </span>
-            </Link>
+              label="Mississippi (MID)"
+              count={msCount}
+              active={browsingMs}
+            />
           ) : null}
-          {nvTotal > 0 ? (
-            <Link
+          {showNvNav ? (
+            <DirectoryStateCountChip
               href="/directory?state=NV&verified=true"
-              className={
-                browsingNv
-                  ? 'inline-flex rounded-full border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground'
-                  : 'inline-flex rounded-full border border-trust/30 bg-trust/5 px-3 py-1.5 text-xs font-semibold text-trust hover:bg-trust/10'
-              }
-            >
-              Nevada (NV DOI)
-              <span className="ml-1.5 tabular-nums opacity-90">
-                <HeadCountValue count={nvCount} />
-              </span>
-            </Link>
+              label="Nevada (NV DOI)"
+              count={nvCount}
+              active={browsingNv}
+            />
           ) : null}
-          {ncTotal > 0 ? (
-            <Link
+          {showNcNav ? (
+            <DirectoryStateCountChip
               href="/directory?state=NC&verified=true"
-              className={
-                browsingNc
-                  ? 'inline-flex rounded-full border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground'
-                  : 'inline-flex rounded-full border border-trust/30 bg-trust/5 px-3 py-1.5 text-xs font-semibold text-trust hover:bg-trust/10'
-              }
-            >
-              North Carolina (NC DOI)
-              <span className="ml-1.5 tabular-nums opacity-90">
-                <HeadCountValue count={ncCount} />
-              </span>
-            </Link>
+              label="North Carolina (NC DOI)"
+              count={ncCount}
+              active={browsingNc}
+            />
           ) : null}
           <Link
             href="/directory?verified=true"
@@ -436,23 +385,17 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
           >
             All verified
           </Link>
-          {njTotal > 0 ? (
-            <Link
+          {showNjNav ? (
+            <DirectoryStateCountChip
               href="/directory?state=NJ&verified=true"
-              className={
-                browsingNj
-                  ? 'inline-flex rounded-full border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground'
-                  : 'inline-flex rounded-full border px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:border-primary/40'
-              }
-            >
-              New Jersey (DOBI)
-              <span className="ml-1.5 tabular-nums opacity-90">
-                <HeadCountValue count={njCount} />
-              </span>
-            </Link>
+              label="New Jersey (DOBI)"
+              count={njCount}
+              active={browsingNj}
+              inactiveTone="muted"
+            />
           ) : null}
         </div>
-        {maTotal > 0 ? (
+        {showMaNav ? (
           <div className="mt-5">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Massachusetts launch hubs
@@ -461,21 +404,17 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
               </span>
             </p>
             <ul className="mt-2 flex flex-wrap gap-2">
-              {maHubRows
-                .filter((row) => isReadyCount(row.total) && row.total.value > 0)
+              {maHubRows.filter((row) => shouldShowDirectoryCountEntry(row.total))
                 .map((row) => (
-                  <li key={row.key}>
-                    <Link
-                      href={row.hubHref}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-trust/30 bg-trust/5 px-3 py-1 text-xs font-semibold text-trust hover:bg-trust/10"
-                    >
-                      {row.displayName}
-                      <span className="tabular-nums opacity-80">
-                        <HeadCountValue count={row.total} />
-                      </span>
-                    </Link>
-                  </li>
-                ))}
+                <li key={row.key}>
+                  <DirectoryHubCountRow
+                    href={row.hubHref}
+                    displayName={row.displayName}
+                    count={row.total}
+                    kind={row.kind}
+                  />
+                </li>
+              ))}
               <li>
                 <Link
                   href="/directory?state=MA&verified=true"
@@ -495,7 +434,7 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
             </ul>
           </div>
         ) : null}
-        {msTotal > 0 ? (
+        {showMsNav ? (
           <div className="mt-5">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Mississippi launch hubs
@@ -504,21 +443,17 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
               </span>
             </p>
             <ul className="mt-2 flex flex-wrap gap-2">
-              {msHubRows
-                .filter((row) => isReadyCount(row.total) && row.total.value > 0)
+              {msHubRows.filter((row) => shouldShowDirectoryCountEntry(row.total))
                 .map((row) => (
-                  <li key={row.key}>
-                    <Link
-                      href={row.hubHref}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-trust/30 bg-trust/5 px-3 py-1 text-xs font-semibold text-trust hover:bg-trust/10"
-                    >
-                      {row.displayName}
-                      <span className="tabular-nums opacity-80">
-                        <HeadCountValue count={row.total} />
-                      </span>
-                    </Link>
-                  </li>
-                ))}
+                <li key={row.key}>
+                  <DirectoryHubCountRow
+                    href={row.hubHref}
+                    displayName={row.displayName}
+                    count={row.total}
+                    kind={row.kind}
+                  />
+                </li>
+              ))}
               <li>
                 <Link
                   href="/directory?state=MS&verified=true"
@@ -538,7 +473,7 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
             </ul>
           </div>
         ) : null}
-        {vtTotal > 0 ? (
+        {showVtNav ? (
           <div className="mt-5">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Vermont launch hubs
@@ -547,21 +482,17 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
               </span>
             </p>
             <ul className="mt-2 flex flex-wrap gap-2">
-              {vtHubRows
-                .filter((row) => isReadyCount(row.total) && row.total.value > 0)
+              {vtHubRows.filter((row) => shouldShowDirectoryCountEntry(row.total))
                 .map((row) => (
-                  <li key={row.key}>
-                    <Link
-                      href={row.hubHref}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-trust/30 bg-trust/5 px-3 py-1 text-xs font-semibold text-trust hover:bg-trust/10"
-                    >
-                      {row.displayName}
-                      <span className="tabular-nums opacity-80">
-                        <HeadCountValue count={row.total} />
-                      </span>
-                    </Link>
-                  </li>
-                ))}
+                <li key={row.key}>
+                  <DirectoryHubCountRow
+                    href={row.hubHref}
+                    displayName={row.displayName}
+                    count={row.total}
+                    kind={row.kind}
+                  />
+                </li>
+              ))}
               <li>
                 <Link
                   href="/directory?state=VT&verified=true"
@@ -581,7 +512,7 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
             </ul>
           </div>
         ) : null}
-        {nvTotal > 0 ? (
+        {showNvNav ? (
           <div className="mt-5">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Nevada launch hubs
@@ -590,21 +521,17 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
               </span>
             </p>
             <ul className="mt-2 flex flex-wrap gap-2">
-              {nvHubRows
-                .filter((row) => isReadyCount(row.total) && row.total.value > 0)
+              {nvHubRows.filter((row) => shouldShowDirectoryCountEntry(row.total))
                 .map((row) => (
-                  <li key={row.key}>
-                    <Link
-                      href={row.hubHref}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-trust/30 bg-trust/5 px-3 py-1 text-xs font-semibold text-trust hover:bg-trust/10"
-                    >
-                      {row.displayName}
-                      <span className="tabular-nums opacity-80">
-                        <HeadCountValue count={row.total} />
-                      </span>
-                    </Link>
-                  </li>
-                ))}
+                <li key={row.key}>
+                  <DirectoryHubCountRow
+                    href={row.hubHref}
+                    displayName={row.displayName}
+                    count={row.total}
+                    kind={row.kind}
+                  />
+                </li>
+              ))}
               <li>
                 <Link
                   href="/directory?state=NV&verified=true"
@@ -624,7 +551,7 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
             </ul>
           </div>
         ) : null}
-        {ncTotal > 0 ? (
+        {showNcNav ? (
           <div className="mt-5">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               North Carolina launch hubs
@@ -633,21 +560,17 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
               </span>
             </p>
             <ul className="mt-2 flex flex-wrap gap-2">
-              {ncHubRows
-                .filter((row) => isReadyCount(row.total) && row.total.value > 0)
+              {ncHubRows.filter((row) => shouldShowDirectoryCountEntry(row.total))
                 .map((row) => (
-                  <li key={row.key}>
-                    <Link
-                      href={row.hubHref}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-trust/30 bg-trust/5 px-3 py-1 text-xs font-semibold text-trust hover:bg-trust/10"
-                    >
-                      {row.displayName}
-                      <span className="tabular-nums opacity-80">
-                        <HeadCountValue count={row.total} />
-                      </span>
-                    </Link>
-                  </li>
-                ))}
+                <li key={row.key}>
+                  <DirectoryHubCountRow
+                    href={row.hubHref}
+                    displayName={row.displayName}
+                    count={row.total}
+                    kind={row.kind}
+                  />
+                </li>
+              ))}
               <li>
                 <Link
                   href="/directory?state=NC&verified=true"
@@ -675,7 +598,7 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
             </ul>
           </div>
         ) : null}
-        {njTotal > 0 ? (
+        {showNjNav ? (
           <div className="mt-5">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               New Jersey launch hubs
@@ -684,25 +607,21 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
               </span>
             </p>
             <ul className="mt-2 flex flex-wrap gap-2">
-              {njHubRows
-                .filter((row) => isReadyCount(row.total) && row.total.value > 0)
+              {njHubRows.filter((row) => shouldShowDirectoryCountEntry(row.total))
                 .map((row) => (
-                  <li key={row.key}>
-                    <Link
-                      href={row.hubHref}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-trust/30 bg-trust/5 px-3 py-1 text-xs font-semibold text-trust hover:bg-trust/10"
-                    >
-                      {row.displayName}
-                      <span className="tabular-nums opacity-80">
-                        <HeadCountValue count={row.total} />
-                      </span>
-                    </Link>
-                  </li>
-                ))}
+                <li key={row.key}>
+                  <DirectoryHubCountRow
+                    href={row.hubHref}
+                    displayName={row.displayName}
+                    count={row.total}
+                    kind={row.kind}
+                  />
+                </li>
+              ))}
             </ul>
           </div>
         ) : null}
-        {txTotal > 0 ? (
+        {showTxNav ? (
           <div className="mt-5">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Texas launch hubs
@@ -711,25 +630,18 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
               </span>
             </p>
             <ul className="mt-2 flex flex-wrap gap-2">
-              {txHubRows
-                .filter((row) => isReadyCount(row.total) && row.total.value > 0)
+              {txHubRows.filter((row) => shouldShowDirectoryCountEntry(row.total))
                 .map((row) => (
-                  <li key={row.key}>
-                    <Link
-                      href={row.hubHref}
-                      className={
-                        row.kind === 'aggregate'
-                          ? 'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold text-muted-foreground hover:border-primary/40 hover:text-primary'
-                          : 'inline-flex items-center gap-1.5 rounded-full border border-trust/30 bg-trust/5 px-3 py-1 text-xs font-semibold text-trust hover:bg-trust/10'
-                      }
-                    >
-                      {row.displayName}
-                      <span className="tabular-nums opacity-80">
-                        <HeadCountValue count={row.total} />
-                      </span>
-                    </Link>
-                  </li>
-                ))}
+                <li key={row.key}>
+                  <DirectoryHubCountRow
+                    href={row.hubHref}
+                    displayName={row.displayName}
+                    count={row.total}
+                    kind={row.kind}
+                    appearance={row.kind === 'aggregate' ? 'aggregate-gap' : 'trust-gap'}
+                  />
+                </li>
+              ))}
               <li>
                 <Link
                   href="/directory?state=TX&verified=true"
@@ -749,7 +661,7 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
             </ul>
           </div>
         ) : null}
-        {ohTotal > 0 ? (
+        {showOhNav ? (
           <div className="mt-5">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Ohio launch hubs
@@ -758,21 +670,17 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
               </span>
             </p>
             <ul className="mt-2 flex flex-wrap gap-2">
-              {ohHubRows
-                .filter((row) => isReadyCount(row.total) && row.total.value > 0)
+              {ohHubRows.filter((row) => shouldShowDirectoryCountEntry(row.total))
                 .map((row) => (
-                  <li key={row.key}>
-                    <Link
-                      href={row.hubHref}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-trust/30 bg-trust/5 px-3 py-1 text-xs font-semibold text-trust hover:bg-trust/10"
-                    >
-                      {row.displayName}
-                      <span className="tabular-nums opacity-80">
-                        <HeadCountValue count={row.total} />
-                      </span>
-                    </Link>
-                  </li>
-                ))}
+                <li key={row.key}>
+                  <DirectoryHubCountRow
+                    href={row.hubHref}
+                    displayName={row.displayName}
+                    count={row.total}
+                    kind={row.kind}
+                  />
+                </li>
+              ))}
               <li>
                 <Link
                   href="/directory?state=OH&verified=true"
@@ -792,7 +700,7 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
             </ul>
           </div>
         ) : null}
-        {flTotal > 0 ? (
+        {showFlNav ? (
           <div className="mt-5">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Florida launch counties
@@ -801,25 +709,18 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
               </span>
             </p>
             <ul className="mt-2 flex flex-wrap gap-2">
-              {launchRows
-                .filter((row) => isReadyCount(row.total) && row.total.value > 0)
+              {launchRows.filter((row) => shouldShowDirectoryCountEntry(row.total))
                 .map((row) => (
-                  <li key={row.key}>
-                    <Link
-                      href={row.hubHref}
-                      className={
-                        row.kind === 'aggregate'
-                          ? 'inline-flex rounded-full border px-3 py-1 text-xs font-semibold text-muted-foreground hover:border-primary/40 hover:text-primary'
-                          : 'inline-flex rounded-full border border-trust/30 bg-trust/5 px-3 py-1 text-xs font-semibold text-trust hover:bg-trust/10'
-                      }
-                    >
-                      {row.displayName}
-                      <span className="tabular-nums opacity-80">
-                        <HeadCountValue count={row.total} />
-                      </span>
-                    </Link>
-                  </li>
-                ))}
+                <li key={row.key}>
+                  <DirectoryHubCountRow
+                    href={row.hubHref}
+                    displayName={row.displayName}
+                    count={row.total}
+                    kind={row.kind}
+                    appearance={row.kind === 'aggregate' ? 'aggregate' : 'trust'}
+                  />
+                </li>
+              ))}
               <li>
                 <Link
                   href="/hubs/florida"

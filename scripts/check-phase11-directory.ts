@@ -74,7 +74,7 @@ if (!/verifiedOnly: true/.test(dir)) {
 if (!/DirectoryPagination/.test(dir) || !/DIRECTORY_PAGE_SIZE/.test(dir)) {
   errors.push('directory missing server pagination');
 }
-if (!/njTotal > 0/.test(dir)) {
+if (!/shouldShowDirectoryCountEntry\(njCount\)/.test(dir)) {
   errors.push('directory should gate NJ UI on live inventory');
 }
 
