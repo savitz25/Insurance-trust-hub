@@ -44,6 +44,7 @@ import { PUBLIC_PERSON_PROFILES_ENABLED } from '@/lib/national/publication';
 import { getPublishedByNaic, insurerProfilePath, listPublishedInsurers, searchPublishedInsurers, type PublishedInsurer } from '@/lib/national/legal-insurer-pilot';
 import { AGENCY_MULTISTATE } from '@/lib/national/home-intel';
 import { loaSourceDatasetsForJurisdiction } from '@/lib/national/loa';
+import { nationalInsurersMayFillAsk } from '@/lib/national/classification/discovery-policy';
 
 export type AskCard = {
   entityId: string;
@@ -743,6 +744,14 @@ function wave1NationalFallback(
   state: string | undefined,
   sameClassAsWave1: boolean,
 ): InsuranceAskResult | undefined {
+  if (
+    !nationalInsurersMayFillAsk({
+      state,
+      city: parsed.query.requestedCity,
+    })
+  ) {
+    return undefined;
+  }
   const nationalRows: AskCard[] = publishedInsurers()
     .map((published): AskCard => ({
       entityId: published.entity_id,
@@ -943,6 +952,20 @@ async function counts(parsed: ParsedInsuranceAsk, started: number): Promise<Insu
   const kind = q.entityClass === 'person' ? 'person' : q.entityClass === 'insurer' ? 'legal_insurer' : 'agency';
   const state = q.jurisdiction?.state;
   if (kind === 'legal_insurer') {
+    if (!nationalInsurersMayFillAsk({ state, city: q.requestedCity })) {
+      const reason =
+        'A location-specific Ask does not use the national legal-insurer census. Unrelated national insurers are not a local count.';
+      const base = emptyBase(parsed, started);
+      return {
+        ...base,
+        resultType: 'fail_closed',
+        counts: [],
+        parsed: { ...parsed, query: { ...parsed.query, mode: 'fail_closed', failReason: reason } },
+        limitations: [reason, ...base.limitations],
+        elapsedMs: Date.now() - started,
+        coverageState: 'UNSUPPORTED',
+      };
+    }
     const n = await countKind('legal_insurer', LOCKED_CENSUS.legalInsurers);
     return finish(parsed, [], 0, started, 'legal insurer count', [
       { label: 'Legal insurer entities in the graph', value: n, grain: 'canonical legal_insurer (not public pages; not consumer brands)' },

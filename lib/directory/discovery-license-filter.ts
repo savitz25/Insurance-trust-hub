@@ -5,6 +5,13 @@
  * Direct /providers/[slug] and stored regulatory data are untouched.
  */
 import { lookupClassification } from '@/lib/national/classification/registry';
+import {
+  compactIdentifier,
+  EXPRESSIBLE_GENERAL_AGENCY_TYPES,
+  looksLikeExactLicense,
+  NV_CORE_QUALIFICATION_TYPES,
+  NV_NONRESIDENT_PRODUCER_FIRM_TYPE,
+} from '@/lib/national/classification/discovery-policy';
 
 const FL_DFS = 'florida_dfs';
 
@@ -20,8 +27,6 @@ export const DISCOVERY_ADJUSTING_LICENSE_TYPES = [
   'PUBLIC ADJUSTING FIRM',
   'INDEPENDENT ADJUSTING FIRM',
 ] as const;
-
-const AGENCY_LICENSE_TYPE = 'AGENCY LICENSE';
 
 export type DiscoveryLicenseBucket = 'agency' | 'warranty' | 'adjusting' | 'other';
 
@@ -78,8 +83,13 @@ export function licenseInfoContainsTypeClause(
 }
 
 /**
- * Keep null license_info, any row with AGENCY LICENSE (including dual-licensed),
- * and rows that do not contain the excluded warranty/adjusting types.
+ * Current directory predicate. Kept as-is on purpose.
+ * Florida promotions store a line of authority in `licenses[].type`, not the
+ * class `AGENCY LICENSE`, so a positive class allow-list would drop real
+ * Florida agencies before a read model exists. Nevada qualifications and Ohio
+ * semicolon classes are also not reliably stored as separate types.
+ * See docs/proposals/INS-THUNDERSTORM-001A-READ-MODEL.md.
+ * Do not post-filter a ranged page.
  */
 export function consumerDiscoveryLicenseOrClause(opts?: {
   allowAdjusting?: boolean;
@@ -89,13 +99,60 @@ export function consumerDiscoveryLicenseOrClause(opts?: {
     excluded.push(...DISCOVERY_ADJUSTING_LICENSE_TYPES);
   }
   const notExcluded = excluded
-    .map((t) => licenseInfoContainsTypeClause(t, { negated: true }))
+    .map((type) => licenseInfoContainsTypeClause(type, { negated: true }))
     .join(',');
   return [
     'license_info.is.null',
-    licenseInfoContainsTypeClause(AGENCY_LICENSE_TYPE),
+    licenseInfoContainsTypeClause('AGENCY LICENSE'),
     `and(${notExcluded})`,
   ].join(',');
+}
+
+/**
+ * Expressible subset of the discovery policy. Not applied to live counts or
+ * pages. Safe only after `discovery_class` is stored.
+ */
+export function expressibleGeneralAgencyOrClause(opts?: {
+  allowAdjusting?: boolean;
+}): string {
+  const parts: string[] = EXPRESSIBLE_GENERAL_AGENCY_TYPES.map((type) =>
+    licenseInfoContainsTypeClause(type)
+  );
+  const coreQuals = NV_CORE_QUALIFICATION_TYPES.map((type) =>
+    licenseInfoContainsTypeClause(type)
+  ).join(',');
+  parts.push(
+    `and(${licenseInfoContainsTypeClause(NV_NONRESIDENT_PRODUCER_FIRM_TYPE)},or(${coreQuals}))`
+  );
+  if (opts?.allowAdjusting) {
+    for (const type of DISCOVERY_ADJUSTING_LICENSE_TYPES) {
+      parts.push(licenseInfoContainsTypeClause(type));
+    }
+  }
+  return parts.join(',');
+}
+
+export function licenseInfoContainsNumberClause(licenseNumber: string): string {
+  const payload = JSON.stringify({ licenses: [{ license_number: licenseNumber }] });
+  const quoted = `"${payload.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  return `license_info.cs.${quoted}`;
+}
+
+/** Exact license lookup skips the discovery allow-list so held rows remain reachable. */
+export function exactLicenseSearchOrClause(query: string): string {
+  const trimmed = query.trim();
+  const variants = new Set<string>([trimmed, trimmed.toUpperCase()]);
+  const compact = compactIdentifier(trimmed);
+  if (compact) variants.add(compact);
+  const parts = [`name.ilike.${trimmed}`];
+  for (const variant of variants) {
+    parts.push(licenseInfoContainsNumberClause(variant));
+  }
+  return parts.join(',');
+}
+
+export function queryIsExactLicenseLookup(query: string): boolean {
+  return looksLikeExactLicense(query);
 }
 
 export function publicAdjusterMatchOrClause(): string {
@@ -106,8 +163,8 @@ export function publicAdjusterMatchOrClause(): string {
 }
 
 /**
- * PostgREST filter applied before pagination so counts/pages stay accurate.
- * Null license_info is retained. Public Adjuster specialty keeps adjusting firms.
+ * PostgREST filter applied before pagination so the planned count and the page
+ * use the same predicate. Public Adjuster specialty keeps adjusting firms.
  */
 export function applyConsumerDiscoveryLicenseFilter<
   T extends { or: (filters: string) => T },

@@ -41,3 +41,27 @@ export {
   rollupEntityClassification,
   snapshotSourceEvidence,
 } from './apply';
+
+export {
+  EXPRESSIBLE_GENERAL_AGENCY_TYPES,
+  NV_CORE_QUALIFICATION_TYPES,
+  NV_NONRESIDENT_PRODUCER_FIRM_TYPE,
+  compactIdentifier,
+  decideDiscovery,
+  decideFromProvider,
+  discoverySafeCategories,
+  discoverySafeSpecialties,
+  foldIdentity,
+  licenseNumbersFromProvider,
+  looksLikeExactLicense,
+  matchesExactIdentity,
+  nationalInsurersMayFillAsk,
+  normalizeClassToken,
+  planDiscoveryPage,
+  sameIdentifier,
+  splitClassTokens,
+  type DiscoveryClass,
+  type DiscoveryDecision,
+  type DiscoveryInput,
+  type DiscoveryPage,
+} from './discovery-policy';

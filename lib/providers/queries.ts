@@ -26,7 +26,9 @@ import {
 } from '@/lib/directory/city-query';
 import {
   applyConsumerDiscoveryLicenseFilter,
+  exactLicenseSearchOrClause,
   publicAdjusterMatchOrClause,
+  queryIsExactLicenseLookup,
 } from '@/lib/directory/discovery-license-filter';
 import { boundPlannedDirectoryTotal } from './planned-directory-total';
 
@@ -99,7 +101,8 @@ export async function getProviders(
     } else if (filters.specialty) {
       query = query.contains('specialties', [filters.specialty]);
     }
-    if (nameQuery) {
+    const exactLicense = Boolean(nameQuery && queryIsExactLicenseLookup(nameQuery));
+    if (nameQuery && !exactLicense) {
       const cityKey = recognizedDirectoryCityQuery(nameQuery);
       if (cityKey) {
         const cityColumn = directoryCityColumnValue(cityKey);
@@ -110,9 +113,15 @@ export async function getProviders(
         query = query.or(`name.ilike.%${nameQuery}%,description.ilike.%${nameQuery}%`);
       }
     }
-    query = applyConsumerDiscoveryLicenseFilter(query, {
-      allowAdjusting: filters.specialty === 'Public Adjuster',
-    });
+    if (exactLicense) {
+      // Held and excluded rows stay reachable by exact license. Every stored
+      // license_number is eligible; containment is not limited to licenses[0].
+      query = query.or(exactLicenseSearchOrClause(nameQuery));
+    } else {
+      query = applyConsumerDiscoveryLicenseFilter(query, {
+        allowAdjusting: filters.specialty === 'Public Adjuster',
+      });
+    }
     // Research convenience only — not a quality rank
     if (filters.hasAppointmentSnapshot) {
       query = query.not('contact->appointment_snapshot', 'is', null);
