@@ -914,6 +914,14 @@ async function listPersons(parsed: ParsedInsuranceAsk, started: number): Promise
 async function counts(parsed: ParsedInsuranceAsk, started: number): Promise<InsuranceAskResult> {
   const q = parsed.query;
   if (q.mode === 'comparison' && q.jurisdiction && q.compareJurisdiction) {
+    const directoryA = await directoryAgencyCount(q.jurisdiction.state);
+    const directoryB = directoryA == null ? null : await directoryAgencyCount(q.compareJurisdiction.state);
+    if (directoryA != null && directoryB != null) {
+      return finish(parsed, [], 0, started, 'same-class published directory comparison', [
+        { label: `${q.jurisdiction.state} published insurance agencies`, value: directoryA, grain: DIRECTORY_AGENCY_GRAIN },
+        { label: `${q.compareJurisdiction.state} published insurance agencies`, value: directoryB, grain: DIRECTORY_AGENCY_GRAIN },
+      ]);
+    }
     const a = await countEntities('agency', q.jurisdiction.state);
     const b = await countEntities('agency', q.compareJurisdiction.state);
     return finish(
@@ -971,6 +979,14 @@ async function counts(parsed: ParsedInsuranceAsk, started: number): Promise<Insu
       { label: 'Legal insurer entities in the graph', value: n, grain: 'canonical legal_insurer (not public pages; not consumer brands)' },
     ]);
   }
+  if (kind === 'agency' && state && !q.linesOfAuthority?.length) {
+    const listed = await directoryAgencyCount(state);
+    if (listed != null) {
+      return finish(parsed, [], listed, started, `published ${state} agency directory`, [
+        { label: `Published ${state} insurance agencies`, value: listed, grain: DIRECTORY_AGENCY_GRAIN },
+      ]);
+    }
+  }
   const n = await countEntities(kind, state, q.linesOfAuthority);
   return finish(parsed, [], n, started, q.jurisdiction ? `${q.jurisdiction.meaning} = ${state}` : 'national extract', [
     {
@@ -982,6 +998,19 @@ async function counts(parsed: ParsedInsuranceAsk, started: number): Promise<Insu
       grain: kind === 'person' ? 'canonical person entity' : 'canonical agency entity',
     },
   ]);
+}
+
+const DIRECTORY_AGENCY_GRAIN = 'public directory listing classed as an insurance agency from its state license type';
+
+/** Same class source as the directory lists and hub counts. null keeps the credential-graph count. */
+async function directoryAgencyCount(state: string): Promise<number | null> {
+  if (sourceContext.getStore()) return null;
+  try {
+    const { countDiscoveryAgencies } = await import('@/lib/dfs/provider-head-count');
+    return await countDiscoveryAgencies(state);
+  } catch {
+    return null;
+  }
 }
 
 async function countKind(kind: string, fallback: number): Promise<number> {

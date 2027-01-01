@@ -218,9 +218,11 @@ check('Ohio evaluates every semicolon token and ignores a generic Agency label',
 
 check('Mississippi and Vermont producer records stay neutral', () => {
   const ms = decision({ jurisdiction: 'MS', licenseTypes: ['Insurance Producer Entity'] });
-  assert.equal(ms.discoveryClass, 'held');
+  // Published and on their own state's lists, but never an agency or a sitemap row.
+  assert.equal(ms.discoveryClass, 'neutral');
   assert.equal(ms.generalAgencyDiscovery, false);
-  assert.equal(ms.indexable, false);
+  assert.equal(ms.indexable, true);
+  assert.equal(ms.sitemapEligible, false);
   assert.equal(ms.exactSearchEligible, true);
   assert.equal(ms.schemaType, null);
   const vt = decision({
@@ -228,7 +230,7 @@ check('Mississippi and Vermont producer records stay neutral', () => {
     licenseTypes: ['Insurance Producer'],
     qualifications: ['Life', 'Accident and Health or Sickness'],
   });
-  assert.equal(vt.discoveryClass, 'held');
+  assert.equal(vt.discoveryClass, 'neutral');
   assert.equal(vt.generalAgencyDiscovery, false);
   assert.equal(vt.presentedClassifications.includes('Life'), true);
 });

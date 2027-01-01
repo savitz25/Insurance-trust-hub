@@ -326,8 +326,12 @@ export function normalizeZip(input: string): string {
   return input.replace(/\D/g, '').slice(0, 5);
 }
 
+/**
+ * A ZIP, a ZIP+4, or a place followed by one ("Miami 33101").
+ * A license number such as L125571 or 6020106 is not a ZIP.
+ */
 export function looksLikeZip(input: string | null | undefined): boolean {
-  return normalizeZip(input || '').length === 5 && /^\d{5}$/.test(normalizeZip(input || ''));
+  return /^(?:[A-Za-z][A-Za-z.', ]+[, ])?\d{5}(?:-\d{4})?$/.test((input || '').trim());
 }
 
 export function resolveZip(input: string): ZipLocation | null {

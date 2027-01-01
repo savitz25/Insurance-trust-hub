@@ -66,6 +66,13 @@ import {
   countVerifiedProvidersInState,
   exactStructuredProviderCount,
 } from '@/lib/dfs/provider-head-count';
+import {
+  applyDiscoveryClass,
+  discoverySelect,
+  PLACE_LIST_CLASSES,
+  readWithDiscoverySource,
+  type DiscoverySourceMode,
+} from '@/lib/directory/discovery-class-source';
 import { captureProviderStatementTimeout } from '@/lib/observability/sentry';
 import { PROVIDERS_STATEMENT_ROUTE } from '@/lib/observability/sentry-policy';
 import {
@@ -100,6 +107,25 @@ export type HubInventoryResult = {
 
 function hubMatchOrParts(counties: FlLaunchCounty[]): string {
   return counties.flatMap(countyMatchOrParts).join(',');
+}
+
+/**
+ * Providers a hub may list for one state. Class mode uses the same class and
+ * state filter as the head counts; legacy mode is the pre-read-model filter.
+ */
+function listedInState(
+  client: NonNullable<ReturnType<typeof createPublicClient>>,
+  mode: DiscoverySourceMode,
+  state: string,
+  columns: '*' | 'name'
+) {
+  const base = client
+    .from('providers')
+    .select(mode === 'class' ? discoverySelect(columns, 'inner') : (columns as '*'))
+    .eq('verified', true);
+  return mode === 'class'
+    ? applyDiscoveryClass(base, PLACE_LIST_CLASSES, state)
+    : base.contains('states_licensed', [state]);
 }
 
 function observeProvidersPage<T extends { error: unknown }>(result: T): T {
@@ -300,14 +326,11 @@ async function getTxHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['TX'])
-      .or(or)
-      .order('name', { ascending: true }).order('id', { ascending: true })
-      .range(from, to));
+    const { data, error } = observeProvidersPage(await readWithDiscoverySource(supabase, (mode) =>
+      listedInState(supabase, mode, 'TX', '*')
+        .or(or)
+        .order('name', { ascending: true }).order('id', { ascending: true })
+        .range(from, to)));
 
     if (error || !data?.length) {
       return inventoryFromCount(count, [], pageSize, safePage, hubSlug);
@@ -354,14 +377,11 @@ async function getNjHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['NJ'])
-      .or(or)
-      .order('name', { ascending: true }).order('id', { ascending: true })
-      .range(from, to));
+    const { data, error } = observeProvidersPage(await readWithDiscoverySource(supabase, (mode) =>
+      listedInState(supabase, mode, 'NJ', '*')
+        .or(or)
+        .order('name', { ascending: true }).order('id', { ascending: true })
+        .range(from, to)));
 
     if (error || !data?.length) {
       return inventoryFromCount(count, [], pageSize, safePage, hubSlug);
@@ -408,14 +428,11 @@ async function getOhHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['OH'])
-      .or(or)
-      .order('name', { ascending: true }).order('id', { ascending: true })
-      .range(from, to));
+    const { data, error } = observeProvidersPage(await readWithDiscoverySource(supabase, (mode) =>
+      listedInState(supabase, mode, 'OH', '*')
+        .or(or)
+        .order('name', { ascending: true }).order('id', { ascending: true })
+        .range(from, to)));
 
     if (error || !data?.length) {
       return inventoryFromCount(count, [], pageSize, safePage, hubSlug);
@@ -462,14 +479,11 @@ async function getNcHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['NC'])
-      .or(or)
-      .order('name', { ascending: true }).order('id', { ascending: true })
-      .range(from, to));
+    const { data, error } = observeProvidersPage(await readWithDiscoverySource(supabase, (mode) =>
+      listedInState(supabase, mode, 'NC', '*')
+        .or(or)
+        .order('name', { ascending: true }).order('id', { ascending: true })
+        .range(from, to)));
 
     if (error || !data?.length) {
       return inventoryFromCount(count, [], pageSize, safePage, hubSlug);
@@ -516,14 +530,11 @@ async function getNvHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['NV'])
-      .or(or)
-      .order('name', { ascending: true }).order('id', { ascending: true })
-      .range(from, to));
+    const { data, error } = observeProvidersPage(await readWithDiscoverySource(supabase, (mode) =>
+      listedInState(supabase, mode, 'NV', '*')
+        .or(or)
+        .order('name', { ascending: true }).order('id', { ascending: true })
+        .range(from, to)));
 
     if (error || !data?.length) {
       return inventoryFromCount(count, [], pageSize, safePage, hubSlug);
@@ -570,14 +581,11 @@ async function getMsHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['MS'])
-      .or(or)
-      .order('name', { ascending: true }).order('id', { ascending: true })
-      .range(from, to));
+    const { data, error } = observeProvidersPage(await readWithDiscoverySource(supabase, (mode) =>
+      listedInState(supabase, mode, 'MS', '*')
+        .or(or)
+        .order('name', { ascending: true }).order('id', { ascending: true })
+        .range(from, to)));
 
     if (error || !data?.length) {
       return inventoryFromCount(count, [], pageSize, safePage, hubSlug);
@@ -624,14 +632,11 @@ async function getMaHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['MA'])
-      .or(or)
-      .order('name', { ascending: true }).order('id', { ascending: true })
-      .range(from, to));
+    const { data, error } = observeProvidersPage(await readWithDiscoverySource(supabase, (mode) =>
+      listedInState(supabase, mode, 'MA', '*')
+        .or(or)
+        .order('name', { ascending: true }).order('id', { ascending: true })
+        .range(from, to)));
 
     if (error || !data?.length) {
       return inventoryFromCount(count, [], pageSize, safePage, hubSlug);
@@ -678,14 +683,11 @@ async function getVtHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['VT'])
-      .or(or)
-      .order('name', { ascending: true }).order('id', { ascending: true })
-      .range(from, to));
+    const { data, error } = observeProvidersPage(await readWithDiscoverySource(supabase, (mode) =>
+      listedInState(supabase, mode, 'VT', '*')
+        .or(or)
+        .order('name', { ascending: true }).order('id', { ascending: true })
+        .range(from, to)));
 
     if (error || !data?.length) {
       return inventoryFromCount(count, [], pageSize, safePage, hubSlug);
@@ -800,14 +802,11 @@ async function readFloridaHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['FL'])
-      .or(or)
-      .order('name', { ascending: true }).order('id', { ascending: true })
-      .range(from, to));
+    const { data, error } = observeProvidersPage(await readWithDiscoverySource(supabase, (mode) =>
+      listedInState(supabase, mode, 'FL', '*')
+        .or(or)
+        .order('name', { ascending: true }).order('id', { ascending: true })
+        .range(from, to)));
 
     if (error || data == null) throw new Error('Florida hub inventory rows unavailable');
     if (!data.length) {
@@ -940,14 +939,12 @@ export async function countVerifiedByLaunchCounty(): Promise<
       const supabase = createPublicClient();
       if (supabase) {
         const { data } = observeProvidersPage(
-          await supabase
-            .from('providers')
-            .select('name')
-            .eq('verified', true)
-            .contains('states_licensed', ['FL'])
-            .or(countyMatchOrParts(c).join(','))
-            .order('name', { ascending: true }).order('id', { ascending: true })
-            .limit(3)
+          await readWithDiscoverySource(supabase, (mode) =>
+            listedInState(supabase, mode, 'FL', 'name')
+              .or(countyMatchOrParts(c).join(','))
+              .order('name', { ascending: true }).order('id', { ascending: true })
+              .limit(3)
+          )
         );
         sampleNames = (data ?? []).map((r) => (r as { name: string }).name);
       }

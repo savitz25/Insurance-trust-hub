@@ -17,7 +17,7 @@ import { buildMetadata } from '@/lib/seo/metadata';
 import { shareRouteOgImage } from '@/lib/seo/share-hub';
 import { JsonLd } from '@/lib/seo/json-ld';
 import { buildInsuranceAgencySchema } from '@/lib/seo/schemas';
-import { decideFromProvider } from '@/lib/national/classification/discovery-policy';
+import { decideProfileDiscovery } from '@/lib/national/classification/discovery-policy';
 import nextDynamic from 'next/dynamic';
 import { INSURANCE_TYPES, US_STATES } from '@/lib/constants';
 import { StarRating } from '@/components/star-rating';
@@ -128,7 +128,7 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
     }
     const trust = resolveProviderTrustState(provider);
     const verified = canShowAsVerified(trust);
-    const discovery = decideFromProvider(provider);
+    const discovery = decideProfileDiscovery(provider);
     const og = verified
       ? shareRouteOgImage(
           `/providers/${slug}`,
@@ -267,7 +267,7 @@ export default async function ProviderPage({ params, searchParams }: ProviderPag
   // matches, and never on a plain agency profile with no such relationship.
   const showGovernmentVerification = governmentVerificationApplicable(provider);
 
-  const discovery = decideFromProvider(provider);
+  const discovery = decideProfileDiscovery(provider);
   const businessType =
     discovery.discoveryClass === 'agency' &&
     specialties.some((item) => /independent agency/i.test(item))
@@ -275,7 +275,7 @@ export default async function ProviderPage({ params, searchParams }: ProviderPag
       : discovery.profileLabel;
   const classificationLine = discovery.presentedClassifications.length
     ? `License classification: ${discovery.presentedClassifications.join('; ')}`
-    : 'License classification: held';
+    : 'License classification: not on file';
   const retrievalLines = (provider.licenses ?? [])
     .map((license) => {
       const bits = [

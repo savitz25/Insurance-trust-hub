@@ -2,6 +2,7 @@ import type { Provider } from '@/types/provider';
 import type { Provider as DbProvider } from '@/types/supabase';
 import type { InsuranceType, Specialty } from '@/lib/constants';
 import type { ProviderEnrichment } from '@/lib/enrichment/types';
+import { embeddedDiscoveryClass } from '@/lib/directory/discovery-class-source';
 import { parseBusinessSupplied } from '@/lib/providers/business-supplied';
 import {
   allLicenseEntries,
@@ -53,6 +54,7 @@ export function mapRowToProvider(row: DbProvider): Provider {
       (contact as { business_supplied?: unknown }).business_supplied
     ),
     states_licensed: row.states_licensed ?? [],
+    discovery_class: embeddedDiscoveryClass(row),
     license_number: license?.license_number ?? null,
     license_state: license?.state ?? null,
     license_source: license?.source ?? null,

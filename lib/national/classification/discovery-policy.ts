@@ -7,7 +7,13 @@
  * This module does not merge records that share an NPN.
  */
 
-export type DiscoveryClass = 'agency' | 'title' | 'excluded' | 'held';
+import { classMapRole } from './discovery-class-map';
+
+/**
+ * neutral: a Mississippi or Vermont producer record. It stays published and on
+ * its own state's lists. It is never counted as an agency and never in a sitemap.
+ */
+export type DiscoveryClass = 'agency' | 'title' | 'neutral' | 'excluded' | 'held';
 
 export type DiscoveryResidency = 'resident' | 'non_resident' | null;
 
@@ -28,9 +34,9 @@ export interface DiscoveryDecision {
   generalAgencyDiscovery: boolean;
   /** Held and excluded records stay reachable by exact name or license number. */
   exactSearchEligible: boolean;
-  /** Excluded and held are noindex. Title may stay indexable as its own category. */
+  /** Excluded and held are noindex. Title and neutral stay published and indexable. */
   indexable: boolean;
-  /** Excluded and held stay out of sitemaps. The live sitemap still adds no provider URLs. */
+  /** Agency only. The live sitemap still adds no provider URLs. */
   sitemapEligible: boolean;
   robots: 'index, follow' | 'noindex, follow';
   /** InsuranceAgency JSON-LD is only for a general agency. */
@@ -76,96 +82,6 @@ export const NV_CORE_QUALIFICATION_TYPES = [
   'Variable Life',
 ] as const;
 
-const FL_AGENCY = new Set(['AGENCY LICENSE']);
-const FL_TITLE = new Set(['TITLE INS AGENCY - CORP OR FIRM', 'NONRESIDENT TITLE AGENCY', 'NON-RESIDENT TITLE AGENCY']);
-const FL_EXCLUDED = new Set([
-  'SERVICE WARRANTY',
-  'AUTOMOBILE WARRANTY',
-  'HOME WARRANTY',
-  'PUBLIC ADJUSTING FIRM',
-  'INDEPENDENT ADJUSTING FIRM',
-]);
-
-const TX_AGENCY = new Set([
-  'GENERAL LINES AGENCY',
-  'LIFE AGENCY',
-  'PERS LINES PROP AND CAS AGENCY',
-  'COUNTY MUTUAL AGENCY',
-]);
-const TX_TITLE = new Set(['TITLE AGENCY', 'TITLE DIRECT OPERATIONS']);
-const TX_EXCLUDED = new Set([
-  'SURPLUS LINES AGENCY',
-  'MANAGING GENERAL AGENCY',
-  'SPECIALTY INSURANCE AGENCY',
-  'REINSURANCE BROKER',
-  'REINSURANCE MANAGER',
-  'RISK MANAGER AGENCY',
-  'LIFE STLMT BROKER',
-  'LIFE STLMT PROVIDER',
-  'LIFE STLMT LE ESTIMATOR',
-  'LIMITED LINES AGENCY',
-  'PRE-NEED AGENCY',
-  'ADJUSTER',
-  'PUBLIC INSURANCE ADJUSTER',
-  'LI AGY NOT EXCEEDING $25,000',
-]);
-
-const OH_TITLE = new Set(['TITLE', 'TITLE INSURANCE', 'TITLE INSURANCE MARKETING REP']);
-const OH_EXCLUDED = new Set([
-  'LIMITED LINES',
-  'LIMITED LINES PORTABLE ELECTRONICS',
-  'LIMITED LINES SELF-SERVICE STORAGE',
-  'MANAGING GENERAL AGENT',
-  'SURPLUS LINES',
-  'SURETY BAIL BOND',
-  'NAVIGATOR',
-]);
-
-const NV_TITLE = new Set([
-  'RESIDENT TITLE AGENCY',
-  'NON-RESIDENT TITLE AGENCY',
-  'NON-RESIDENT TITLE PLANT',
-]);
-const NV_EXCLUDED = new Set([
-  'RESIDENT SURPLUS LINES BROKER',
-  'NON-RESIDENT SURPLUS LINES BROKER',
-  'RESIDENT MANAGING GENERAL AGENCY',
-  'NON-RESIDENT MANAGING GENERAL AGENCY',
-  'RESIDENT INSURANCE CONSULTANT',
-  'NON-RESIDENT REINSURANCE INTERMEDIARY BROKER',
-  'RESIDENT REINSURANCE INTERMEDIARY BROKER',
-  'NON-RESIDENT REINSURANCE INTERMEDIARY MANAGER',
-  'RESIDENT REINSURANCE INTERMEDIARY MANAGER',
-  'NON-RESIDENT PROVIDER OF VIATICAL SETTLEMENTS',
-  'RESIDENT PROVIDER OF VIATICAL SETTLEMENTS',
-  'NON-RESIDENT BROKER OF VIATICAL SETTLEMENTS',
-  'INDEPENDENT ADJUSTER',
-  'PUBLIC ADJUSTER',
-]);
-const NV_CORE = new Set<string>([
-  'CASUALTY',
-  'PROPERTY',
-  'PROPERTY AND CASUALTY',
-  'PROPERTY & CASUALTY',
-  'LIFE',
-  'ACCIDENT & HEALTH',
-  'ACCIDENT AND HEALTH',
-  'ACCIDENT & HEALTH OR SICKNESS',
-  'ACCIDENT AND HEALTH OR SICKNESS',
-  'PERSONAL LINES',
-  'VARIABLE LIFE',
-]);
-const NV_LIMITED = new Set([
-  'LIMITED LINES',
-  'CREDIT',
-  'TRAVEL',
-  'CAR RENTAL',
-  'PORTABLE ELECTRONICS',
-  'BAGGAGE',
-  'SELF-SERVICE STORAGE',
-  'PET',
-]);
-
 const JURISDICTION_ALIASES: Record<string, string> = {
   FL: 'FL',
   FLORIDA: 'FL',
@@ -180,8 +96,6 @@ const JURISDICTION_ALIASES: Record<string, string> = {
   VT: 'VT',
   VERMONT: 'VT',
 };
-
-type TokenRole = 'agency' | 'title' | 'excluded' | 'ignored' | 'unknown';
 
 export function normalizeClassToken(raw: string): string {
   return raw.normalize('NFKC').replace(/\s+/g, ' ').trim().toUpperCase();
@@ -247,52 +161,13 @@ function collectPresented(values: Array<string | null | undefined> | null | unde
   return out;
 }
 
-function roleForToken(jurisdiction: string, token: string): TokenRole {
-  const norm = normalizeClassToken(token);
-  if (!norm) return 'unknown';
-  if (jurisdiction === 'FL') {
-    if (FL_AGENCY.has(norm)) return 'agency';
-    if (FL_TITLE.has(norm)) return 'title';
-    if (FL_EXCLUDED.has(norm) || (norm.includes('WARRANTY') && !norm.includes('TITLE'))) return 'excluded';
-    if (norm.includes('ADJUSTING FIRM')) return 'excluded';
-    return 'unknown';
-  }
-  if (jurisdiction === 'TX') {
-    if (TX_AGENCY.has(norm)) return 'agency';
-    if (TX_TITLE.has(norm)) return 'title';
-    if (TX_EXCLUDED.has(norm)) return 'excluded';
-    if (norm.includes('SURPLUS') || norm.includes('REINSURANCE') || norm === 'MANAGING GENERAL AGENCY') {
-      return 'excluded';
-    }
-    return 'unknown';
-  }
-  if (jurisdiction === 'OH') {
-    if (norm === 'MAJOR LINES') return 'agency';
-    if (OH_TITLE.has(norm)) return 'title';
-    if (norm === 'AGENCY') return 'ignored';
-    if (OH_EXCLUDED.has(norm) || norm.startsWith('LIMITED LINES')) return 'excluded';
-    return 'unknown';
-  }
-  if (jurisdiction === 'MS') {
-    if (norm.includes('ADJUSTER')) return 'excluded';
-    return 'unknown';
-  }
-  if (jurisdiction === 'VT') {
-    if (norm.includes('ADJUSTER')) return 'excluded';
-    return 'unknown';
-  }
-  return 'unknown';
-}
-
-function reduceRoles(roles: TokenRole[]): DiscoveryClass {
+/** Any agency type wins, then title. One unmapped or missing type is held, never excluded. */
+function classifyTypes(jurisdiction: string, tokens: string[]): DiscoveryClass {
+  const roles = tokens.map((token) => classMapRole(jurisdiction, 'type', normalizeClassToken(token)));
   if (roles.includes('agency')) return 'agency';
   if (roles.includes('title')) return 'title';
-  if (roles.length === 0 || roles.includes('unknown') || roles.includes('ignored')) return 'held';
+  if (roles.length === 0 || roles.includes(null)) return 'held';
   return 'excluded';
-}
-
-function isNvCoreQualification(token: string): boolean {
-  return NV_CORE.has(normalizeClassToken(token));
 }
 
 function classifyNevada(
@@ -300,55 +175,44 @@ function classifyNevada(
   qualifications: string[],
   residency: DiscoveryResidency
 ): DiscoveryClass {
-  const norms = tokens.map(normalizeClassToken).filter(Boolean);
-  const producer = norms.filter((token) => token.includes('PRODUCER FIRM'));
-  const residentFirm =
-    producer.some((token) => token === 'RESIDENT PRODUCER FIRM' || token.startsWith('RESIDENT ')) ||
-    (residency === 'resident' &&
-      producer.some((token) => !token.includes('NON-RESIDENT') && !token.includes('NONRESIDENT')));
-  const nonResidentFirm =
-    producer.some((token) => token.includes('NON-RESIDENT') || token.includes('NONRESIDENT')) ||
-    (residency === 'non_resident' && producer.length > 0 && !residentFirm);
-
-  if (residentFirm) return 'agency';
-
-  if (nonResidentFirm) {
-    const evidence = [...qualifications, ...tokens].filter((token) => {
-      const norm = normalizeClassToken(token);
-      return norm && !norm.includes('PRODUCER FIRM');
-    });
-    if (evidence.some(isNvCoreQualification)) return 'agency';
-    return 'held';
+  const types: string[] = [];
+  const lines = qualifications.map(normalizeClassToken);
+  for (const token of tokens.map(normalizeClassToken)) {
+    // A profile keeps its lines beside the firm type in licenses[].type.
+    if (classMapRole('NV', 'line', token) === 'core') lines.push(token);
+    else if (token === 'PRODUCER FIRM' && residency) {
+      types.push(residency === 'resident' ? 'RESIDENT PRODUCER FIRM' : 'NON-RESIDENT PRODUCER FIRM');
+    } else types.push(token);
   }
-
-  if (norms.some((token) => NV_TITLE.has(token))) return 'title';
-  if (
-    norms.some(
-      (token) =>
-        NV_EXCLUDED.has(token) ||
-        token.includes('SURPLUS') ||
-        token.includes('MANAGING GENERAL') ||
-        token.includes('REINSURANCE') ||
-        token.includes('ADJUSTER')
-    )
-  ) {
-    return 'excluded';
+  const roles = types.map((token) => classMapRole('NV', 'type', token));
+  if (roles.includes('agency')) return 'agency';
+  if (roles.includes('agency_if_core')) {
+    return lines.some((line) => classMapRole('NV', 'line', line) === 'core') ? 'agency' : 'held';
   }
-  if (norms.some((token) => NV_LIMITED.has(token) || token.startsWith('LIMITED LINES'))) return 'held';
-  return 'held';
+  return classifyTypes('NV', types);
 }
 
 function classifyTokens(input: DiscoveryInput, jurisdiction: string | null, tokens: string[]): DiscoveryClass {
   if (!jurisdiction) return 'held';
+  // Mississippi and Vermont producer classes are neutral records, not agencies.
+  if (jurisdiction === 'MS' || jurisdiction === 'VT') return 'neutral';
   if (jurisdiction === 'NV') {
-    return classifyNevada(tokens, collectPresented(input.qualifications), input.residency ?? null);
+    return classifyNevada(
+      collectPresented(input.licenseTypes),
+      collectPresented(input.qualifications),
+      input.residency ?? null
+    );
   }
-  // Mississippi and Vermont producer classes are neutral records: held, not agencies.
-  return reduceRoles(tokens.map((token) => roleForToken(jurisdiction, token)));
+  return classifyTypes(jurisdiction, tokens);
 }
 
-function decisionFor(discoveryClass: DiscoveryClass, presented: string[], jurisdiction: string | null): DiscoveryDecision {
-  const indexable = discoveryClass === 'agency' || discoveryClass === 'title';
+export function decisionForClass(
+  discoveryClass: DiscoveryClass,
+  presented: string[],
+  jurisdiction: string | null
+): DiscoveryDecision {
+  const indexable =
+    discoveryClass === 'agency' || discoveryClass === 'title' || discoveryClass === 'neutral';
   const profileLabel =
     discoveryClass === 'agency'
       ? 'Insurance agency'
@@ -360,7 +224,7 @@ function decisionFor(discoveryClass: DiscoveryClass, presented: string[], jurisd
     generalAgencyDiscovery: discoveryClass === 'agency',
     exactSearchEligible: true,
     indexable,
-    sitemapEligible: indexable,
+    sitemapEligible: discoveryClass === 'agency',
     robots: indexable ? 'index, follow' : 'noindex, follow',
     schemaType: discoveryClass === 'agency' ? 'InsuranceAgency' : null,
     profileLabel,
@@ -374,7 +238,7 @@ export function decideDiscovery(input: DiscoveryInput): DiscoveryDecision {
   const jurisdiction = canonicalJurisdiction(input.jurisdiction);
   const presented = collectPresented([...(input.licenseTypes ?? []), ...(input.qualifications ?? [])]);
   const discoveryClass = classifyTokens(input, jurisdiction, presented);
-  return decisionFor(discoveryClass, presented, jurisdiction);
+  return decisionForClass(discoveryClass, presented, jurisdiction);
 }
 
 export function decideFromProvider(provider: {
@@ -407,6 +271,35 @@ export function decideFromProvider(provider: {
     // insurance_types is providers.categories. It is intentionally unused.
     categories: provider.insurance_types ?? null,
   });
+}
+
+/**
+ * Profile robots, JSON-LD, and labels from the stored class.
+ * undefined: the class source was not read (not installed, rolled back, or a
+ *   failed read). Keep the pre-read-model behaviour and never noindex from
+ *   license_info, because Florida rows can store a line of authority there.
+ * null: the class source was read and has no row for this provider. Held.
+ */
+export function decideProfileDiscovery(
+  provider: Parameters<typeof decideFromProvider>[0] & {
+    discovery_class?: DiscoveryClass | null;
+  }
+): DiscoveryDecision {
+  const fromTokens = decideFromProvider(provider);
+  if (provider.discovery_class === undefined) {
+    return {
+      ...fromTokens,
+      indexable: true,
+      sitemapEligible: false,
+      robots: 'index, follow',
+      schemaType: 'InsuranceAgency',
+    };
+  }
+  return decisionForClass(
+    provider.discovery_class ?? 'held',
+    fromTokens.presentedClassifications,
+    fromTokens.jurisdiction
+  );
 }
 
 export interface ExactIdentityRecord {

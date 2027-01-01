@@ -83,11 +83,9 @@ export function licenseInfoContainsTypeClause(
 }
 
 /**
- * Current directory predicate. Kept as-is on purpose.
- * Florida promotions store a line of authority in `licenses[].type`, not the
- * class `AGENCY LICENSE`, so a positive class allow-list would drop real
- * Florida agencies before a read model exists. Nevada qualifications and Ohio
- * semicolon classes are also not reliably stored as separate types.
+ * Legacy directory predicate. Used only while provider_discovery_class is not
+ * installed, after a rollback, and for the Public Adjuster view. It reads
+ * licenses[].type, which is not a complete class source.
  * See docs/proposals/INS-THUNDERSTORM-001A-READ-MODEL.md.
  * Do not post-filter a ranged page.
  */
@@ -110,7 +108,7 @@ export function consumerDiscoveryLicenseOrClause(opts?: {
 
 /**
  * Expressible subset of the discovery policy. Not applied to live counts or
- * pages. Safe only after `discovery_class` is stored.
+ * pages. provider_discovery_class replaced the need for it.
  */
 export function expressibleGeneralAgencyOrClause(opts?: {
   allowAdjusting?: boolean;

@@ -41,6 +41,8 @@ export interface Provider {
    * A mailing address in another state is not an extra license.
    */
   states_licensed?: string[];
+  /** Stored discovery class. undefined: not read. null: read, no row. */
+  discovery_class?: import('@/lib/national/classification/discovery-policy').DiscoveryClass | null;
   license_number?: string | null;
   /** Phase 6B1 provenance — required with license for hard verified / indexable */
   license_state?: string | null;
