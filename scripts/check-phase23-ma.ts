@@ -44,7 +44,7 @@ if (!/ENABLE ROW LEVEL SECURITY/.test(sql)) errors.push('migration should enable
 if (!/individual/.test(sql)) errors.push('schema should allow staging individuals');
 
 const dir = read('app/directory/page.tsx');
-if (!/maTotal > 0/.test(dir) || !/state=MA&verified=true/.test(dir)) {
+if (!/shouldShowDirectoryCountEntry\(maCount\)/.test(dir) || !/state=MA&verified=true/.test(dir)) {
   errors.push('directory must gate MA chip on live verified count');
 }
 

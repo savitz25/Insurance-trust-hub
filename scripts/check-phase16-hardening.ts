@@ -120,7 +120,12 @@ if (/when promoted/.test(getDirectoryStateIntro('VT'))) {
 }
 
 const dir = read('app/directory/page.tsx');
-if (!/vtTotal > 0/.test(dir) || !/nvTotal > 0/.test(dir) || !/maTotal > 0/.test(dir) || !/msTotal > 0/.test(dir)) {
+if (
+  !/shouldShowDirectoryCountEntry\(vtCount\)/.test(dir) ||
+  !/shouldShowDirectoryCountEntry\(nvCount\)/.test(dir) ||
+  !/shouldShowDirectoryCountEntry\(maCount\)/.test(dir) ||
+  !/shouldShowDirectoryCountEntry\(msCount\)/.test(dir)
+) {
   errors.push('directory must gate NV/VT/MA/MS chips on live verified count');
 }
 if (!/getDirectoryStateIntro/.test(dir)) {

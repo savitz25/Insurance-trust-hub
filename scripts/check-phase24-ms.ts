@@ -42,7 +42,7 @@ if (!/ms_producers/.test(sql)) errors.push('migration missing ms_producers');
 if (!/ENABLE ROW LEVEL SECURITY/.test(sql)) errors.push('migration should enable RLS');
 
 const dir = read('app/directory/page.tsx');
-if (!/msTotal > 0/.test(dir) || !/state=MS&verified=true/.test(dir)) {
+if (!/shouldShowDirectoryCountEntry\(msCount\)/.test(dir) || !/state=MS&verified=true/.test(dir)) {
   errors.push('directory must gate MS chip on live verified count');
 }
 

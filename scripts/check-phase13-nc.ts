@@ -49,7 +49,7 @@ if (!/isNcLaunchHub|getNcHubInventory/.test(hub)) {
 }
 
 const dir = read('app/directory/page.tsx');
-if (!/ncTotal > 0/.test(dir) || !/state=NC&verified=true/.test(dir)) {
+if (!/shouldShowDirectoryCountEntry\(ncCount\)/.test(dir) || !/state=NC&verified=true/.test(dir)) {
   errors.push('directory must gate NC chip on live verified count');
 }
 
