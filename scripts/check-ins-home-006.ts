@@ -110,7 +110,9 @@ assert(
 assert(brandIsLegalInsurer() === false, "brand ≠ legal insurer");
 
 const page =
-  src("app/page.tsx") + src("components/home/insurance-home-intelligence.tsx");
+  src("app/page.tsx") + src("components/home/insurance-home-intelligence.tsx") +
+  // INS-THUNDERSTORM-001D-HOME: the inventory moved from the homepage to /research.
+  src("components/research/insurance-research-inventory.tsx");
 const homepageModel = src("lib/metrics/insurance-home-evidence-inventory.ts");
 assert(page.includes("InsuranceHomeIntelligence"), "homepage OS root");
 assert(page.includes("/directory"), "agency CTA");

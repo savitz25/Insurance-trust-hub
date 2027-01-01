@@ -16,7 +16,8 @@ const assert = (c, m) => {
 const v1 = JSON.parse(read("data/home/insurance-network-metrics-v1.json"));
 const byKey = Object.fromEntries(v1.metrics.map((m) => [m.key, m]));
 const pub = publicationMetricInputs();
-const hero = read("components/home/insurance-home-intelligence.tsx");
+// INS-THUNDERSTORM-001D-HOME: the inventory moved from the homepage to /research.
+const hero = read("components/home/insurance-home-intelligence.tsx") + read("components/research/insurance-research-inventory.tsx");
 const page = read("app/page.tsx");
 const load = read("lib/national/load-home-intel.ts");
 

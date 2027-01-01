@@ -20,7 +20,9 @@ const byKey = (key: string) => inventory.find((row) => row.key === key);
 const renderedStructure = readFileSync(
   join(process.cwd(), "components/home/insurance-home-intelligence.tsx"),
   "utf8",
-);
+) +
+  // INS-THUNDERSTORM-001D-HOME: the inventory moved from the homepage to /research.
+  readFileSync(join(process.cwd(), "components/research/insurance-research-inventory.tsx"), "utf8");
 
 ok(inventory.length === 156, "156 deterministic inventory measures");
 ok(

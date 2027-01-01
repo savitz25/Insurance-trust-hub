@@ -362,7 +362,8 @@ const root = join(__dirname, '..');
 const sitemap = readFileSync(join(root, 'app/sitemap.ts'), 'utf8');
 const robots = readFileSync(join(root, 'app/robots.ts'), 'utf8');
 const askPage = readFileSync(join(root, 'app/ask/page.tsx'), 'utf8');
-const home = readFileSync(join(root, 'components/home/insurance-home-intelligence.tsx'), 'utf8');
+// INS-THUNDERSTORM-001D-HOME: featured rosters moved with the inventory to /research.
+const home = readFileSync(join(root, 'components/home/insurance-home-intelligence.tsx'), 'utf8') + readFileSync(join(root, 'components/research/insurance-research-inventory.tsx'), 'utf8');
 const nav = readFileSync(join(root, 'lib/design/insurance-design-system.ts'), 'utf8');
 
 assert(sitemap.includes("'/directory'"), 'sitemap directory');
