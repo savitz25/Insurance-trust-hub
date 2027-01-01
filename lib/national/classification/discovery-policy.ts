@@ -5,9 +5,30 @@
  * License class comes only from jurisdiction plus source license tokens.
  * providers.categories, specialties, and legal-name words are not evidence.
  * This module does not merge records that share an NPN.
+ *
+ * INS-THUNDERSTORM-001A-R3: Texas title eligibility is Title Agency only.
+ * Nevada title eligibility is Resident Title Agency and Non-Resident Title
+ * Agency only. A Florida person-grain TYCL is not a failed business class.
+ * Public Florida license text is not the classification source.
+ * Mississippi and Vermont producer records stay indexable and are not held.
  */
 
-export type DiscoveryClass = 'agency' | 'title' | 'excluded' | 'held';
+import { classifyFlDfsTycl } from '../fl-dfs-tycl';
+
+/**
+ * B5 state-browse caches must append discoveryPolicyCacheSegment().
+ * This is not CLASSIFICATION_REGISTRY_VERSION.
+ */
+export const DISCOVERY_POLICY_VERSION = 'ins-thunderstorm-001a-r3.3';
+
+export function discoveryPolicyCacheSegment(): string {
+  return `discovery-policy:${DISCOVERY_POLICY_VERSION}`;
+}
+
+export type DiscoveryClass = 'agency' | 'title' | 'excluded' | 'held' | 'unresolved' | 'producer';
+
+/** class: a business-class token was read. loa_only / absent: do not noindex. */
+export type ClassificationEvidence = 'class' | 'loa_only' | 'absent';
 
 export type DiscoveryResidency = 'resident' | 'non_resident' | null;
 
@@ -28,19 +49,24 @@ export interface DiscoveryDecision {
   generalAgencyDiscovery: boolean;
   /** Held and excluded records stay reachable by exact name or license number. */
   exactSearchEligible: boolean;
-  /** Excluded and held are noindex. Title may stay indexable as its own category. */
+  /**
+   * Positive held and excluded classes are noindex.
+   * Unresolved and preserved producer records keep index eligibility.
+   * Title may stay indexable as its own category.
+   */
   indexable: boolean;
-  /** Excluded and held stay out of sitemaps. The live sitemap still adds no provider URLs. */
+  /** Excluded, held, unresolved, and producer rows stay out of sitemaps. The live sitemap still adds no provider URLs. */
   sitemapEligible: boolean;
   robots: 'index, follow' | 'noindex, follow';
-  /** InsuranceAgency JSON-LD is only for a general agency. */
-  schemaType: 'InsuranceAgency' | null;
+  /** InsuranceAgency is only a resolved general agency. Unresolved uses WebPage. */
+  schemaType: 'InsuranceAgency' | 'WebPage' | null;
   profileLabel: string;
   /** Source tokens, original spelling, semicolon-split. Not a generic Agency label. */
   presentedClassifications: string[];
   /** This policy never invents health, life, or Medicare specialties. */
   inferredSpecialties: readonly [];
   jurisdiction: string | null;
+  classificationEvidence: ClassificationEvidence;
 }
 
 export interface DiscoveryPage<T> {
@@ -92,7 +118,9 @@ const TX_AGENCY = new Set([
   'PERS LINES PROP AND CAS AGENCY',
   'COUNTY MUTUAL AGENCY',
 ]);
-const TX_TITLE = new Set(['TITLE AGENCY', 'TITLE DIRECT OPERATIONS']);
+const TX_TITLE = new Set(['TITLE AGENCY']);
+/** Known TDI class. Not title eligibility until a separate approval. */
+const TX_UNAPPROVED_TITLE = new Set(['TITLE DIRECT OPERATIONS']);
 const TX_EXCLUDED = new Set([
   'SURPLUS LINES AGENCY',
   'MANAGING GENERAL AGENCY',
@@ -121,11 +149,9 @@ const OH_EXCLUDED = new Set([
   'NAVIGATOR',
 ]);
 
-const NV_TITLE = new Set([
-  'RESIDENT TITLE AGENCY',
-  'NON-RESIDENT TITLE AGENCY',
-  'NON-RESIDENT TITLE PLANT',
-]);
+const NV_TITLE = new Set(['RESIDENT TITLE AGENCY', 'NON-RESIDENT TITLE AGENCY']);
+/** Known Nevada class. Not title eligibility until a separate approval. */
+const NV_UNAPPROVED_TITLE = new Set(['NON-RESIDENT TITLE PLANT']);
 const NV_EXCLUDED = new Set([
   'RESIDENT SURPLUS LINES BROKER',
   'NON-RESIDENT SURPLUS LINES BROKER',
@@ -200,16 +226,30 @@ export function foldIdentity(raw: string): string {
   return raw.normalize('NFKC').replace(/\s+/g, ' ').trim().toUpperCase();
 }
 
-/** Case and separator fold. Leading zeros stay. */
+/** Case and separator fold. Leading zeros stay. Punctuation is removed. Not the exact-match key. */
 export function compactIdentifier(raw: string): string {
   return foldIdentity(raw).replace(/[^A-Z0-9]/g, '');
 }
 
+/**
+ * Exact license key: case-fold, remove whitespace, keep punctuation and leading zeros.
+ * `L 125571` matches `L125571`. `L-125571` does not. `000123` does not match `123`.
+ */
+export function exactLicenseKey(raw: string): string {
+  return foldIdentity(raw).replace(/\s+/g, '');
+}
+
 export function sameIdentifier(left: string, right: string): boolean {
-  const foldedLeft = foldIdentity(left);
-  const foldedRight = foldIdentity(right);
-  if (!foldedLeft || !foldedRight) return false;
-  if (foldedLeft === foldedRight) return true;
+  const exactLeft = exactLicenseKey(left);
+  const exactRight = exactLicenseKey(right);
+  return Boolean(exactLeft) && exactLeft === exactRight;
+}
+
+/** True when punctuation-stripped forms match and the preserving keys differ. Does not select an entity. */
+export function licenseNormalizationCollides(left: string, right: string): boolean {
+  const exactLeft = exactLicenseKey(left);
+  const exactRight = exactLicenseKey(right);
+  if (!exactLeft || !exactRight || exactLeft === exactRight) return false;
   const compactLeft = compactIdentifier(left);
   const compactRight = compactIdentifier(right);
   return Boolean(compactLeft) && compactLeft === compactRight;
@@ -260,6 +300,7 @@ function roleForToken(jurisdiction: string, token: string): TokenRole {
   if (jurisdiction === 'TX') {
     if (TX_AGENCY.has(norm)) return 'agency';
     if (TX_TITLE.has(norm)) return 'title';
+    if (TX_UNAPPROVED_TITLE.has(norm)) return 'unknown';
     if (TX_EXCLUDED.has(norm)) return 'excluded';
     if (norm.includes('SURPLUS') || norm.includes('REINSURANCE') || norm === 'MANAGING GENERAL AGENCY') {
       return 'excluded';
@@ -295,12 +336,35 @@ function isNvCoreQualification(token: string): boolean {
   return NV_CORE.has(normalizeClassToken(token));
 }
 
+/** The first stored Nevada qualification repeats the firm license type. It is not a product line. */
+function nevadaLicenseTokens(licenseTypes: string[], qualifications: string[]): string[] {
+  const tokens = licenseTypes.map((token) => token.trim()).filter(Boolean);
+  if (tokens.length > 0) return tokens;
+  const first = qualifications.map((token) => token.trim()).filter(Boolean)[0];
+  return first ? [first] : [];
+}
+
+function nevadaProductQualifications(licenseTypes: string[], qualifications: string[]): string[] {
+  const stored = qualifications.map((token) => token.trim()).filter(Boolean);
+  const licenseNorms = new Set(
+    nevadaLicenseTokens(licenseTypes, qualifications).map((token) => normalizeClassToken(token))
+  );
+  const explicitTypes = licenseTypes.map((token) => token.trim()).filter(Boolean);
+  const body = explicitTypes.length === 0 ? stored.slice(1) : stored;
+  return body.filter((token) => !licenseNorms.has(normalizeClassToken(token)));
+}
+
+function isNvLimitedQualification(token: string): boolean {
+  const norm = normalizeClassToken(token);
+  return NV_LIMITED.has(norm) || norm.startsWith('LIMITED LINES');
+}
+
 function classifyNevada(
-  tokens: string[],
+  licenseTypes: string[],
   qualifications: string[],
   residency: DiscoveryResidency
 ): DiscoveryClass {
-  const norms = tokens.map(normalizeClassToken).filter(Boolean);
+  const norms = nevadaLicenseTokens(licenseTypes, qualifications).map(normalizeClassToken).filter(Boolean);
   const producer = norms.filter((token) => token.includes('PRODUCER FIRM'));
   const residentFirm =
     producer.some((token) => token === 'RESIDENT PRODUCER FIRM' || token.startsWith('RESIDENT ')) ||
@@ -313,15 +377,14 @@ function classifyNevada(
   if (residentFirm) return 'agency';
 
   if (nonResidentFirm) {
-    const evidence = [...qualifications, ...tokens].filter((token) => {
-      const norm = normalizeClassToken(token);
-      return norm && !norm.includes('PRODUCER FIRM');
-    });
-    if (evidence.some(isNvCoreQualification)) return 'agency';
+    const productQualifications = nevadaProductQualifications(licenseTypes, qualifications);
+    if (productQualifications.some(isNvCoreQualification)) return 'agency';
+    if (productQualifications.some(isNvLimitedQualification)) return 'excluded';
     return 'held';
   }
 
   if (norms.some((token) => NV_TITLE.has(token))) return 'title';
+  if (norms.some((token) => NV_UNAPPROVED_TITLE.has(token))) return 'held';
   if (
     norms.some(
       (token) =>
@@ -334,47 +397,107 @@ function classifyNevada(
   ) {
     return 'excluded';
   }
-  if (norms.some((token) => NV_LIMITED.has(token) || token.startsWith('LIMITED LINES'))) return 'held';
+  if (norms.some((token) => isNvLimitedQualification(token))) return 'excluded';
   return 'held';
 }
 
 function classifyTokens(input: DiscoveryInput, jurisdiction: string | null, tokens: string[]): DiscoveryClass {
   if (!jurisdiction) return 'held';
   if (jurisdiction === 'NV') {
-    return classifyNevada(tokens, collectPresented(input.qualifications), input.residency ?? null);
+    return classifyNevada(
+      collectPresented(input.licenseTypes),
+      collectPresented(input.qualifications),
+      input.residency ?? null
+    );
   }
-  // Mississippi and Vermont producer classes are neutral records: held, not agencies.
+  if (jurisdiction === 'MS' || jurisdiction === 'VT') {
+    const roles = tokens.map((token) => roleForToken(jurisdiction, token));
+    if (roles.includes('excluded')) return 'excluded';
+    if (roles.length === 0) return 'held';
+    return 'producer';
+  }
   return reduceRoles(tokens.map((token) => roleForToken(jurisdiction, token)));
 }
 
-function decisionFor(discoveryClass: DiscoveryClass, presented: string[], jurisdiction: string | null): DiscoveryDecision {
-  const indexable = discoveryClass === 'agency' || discoveryClass === 'title';
+/**
+ * Florida individual TYCL text (Health, Life, and the other person-grain
+ * producer classes) is not a business license class. Agency TYCL such as
+ * AGENCY LICENSE stays class evidence. Unmapped text stays class evidence
+ * and follows the held rule.
+ */
+function isFlattenedFloridaAuthority(token: string): boolean {
+  if (roleForToken('FL', token) !== 'unknown') return false;
+  const tycl = classifyFlDfsTycl(token);
+  return (
+    tycl.confidence !== 'REVIEW_REQUIRED' &&
+    tycl.grain === 'person' &&
+    (tycl.namespace === 'producer' || tycl.namespace === 'limited_lines')
+  );
+}
+
+function classificationEvidenceFor(
+  jurisdiction: string | null,
+  presented: string[]
+): ClassificationEvidence {
+  if (presented.length === 0) return 'absent';
+  const structural = presented.filter((token) => {
+    if (jurisdiction !== 'FL') return true;
+    return !isFlattenedFloridaAuthority(token);
+  });
+  if (structural.length === 0) return 'loa_only';
+  return 'class';
+}
+
+function decisionFor(
+  discoveryClass: DiscoveryClass,
+  presented: string[],
+  jurisdiction: string | null,
+  evidence: ClassificationEvidence
+): DiscoveryDecision {
+  const indexable =
+    discoveryClass === 'agency' ||
+    discoveryClass === 'title' ||
+    discoveryClass === 'unresolved' ||
+    discoveryClass === 'producer';
   const profileLabel =
     discoveryClass === 'agency'
       ? 'Insurance agency'
       : discoveryClass === 'title'
         ? 'Title insurance'
-        : 'License on record';
+        : discoveryClass === 'producer'
+          ? 'Producer license on record'
+          : discoveryClass === 'unresolved'
+            ? 'Insurance listing'
+            : 'License on record';
+  const schemaType =
+    discoveryClass === 'agency' ? 'InsuranceAgency' : discoveryClass === 'unresolved' ? 'WebPage' : null;
   return {
     discoveryClass,
     generalAgencyDiscovery: discoveryClass === 'agency',
     exactSearchEligible: true,
     indexable,
-    sitemapEligible: indexable,
+    sitemapEligible: evidence === 'class' && (discoveryClass === 'agency' || discoveryClass === 'title'),
     robots: indexable ? 'index, follow' : 'noindex, follow',
-    schemaType: discoveryClass === 'agency' ? 'InsuranceAgency' : null,
+    schemaType,
     profileLabel,
     presentedClassifications: presented,
     inferredSpecialties: [],
     jurisdiction,
+    classificationEvidence: evidence,
   };
 }
 
 export function decideDiscovery(input: DiscoveryInput): DiscoveryDecision {
   const jurisdiction = canonicalJurisdiction(input.jurisdiction);
   const presented = collectPresented([...(input.licenseTypes ?? []), ...(input.qualifications ?? [])]);
-  const discoveryClass = classifyTokens(input, jurisdiction, presented);
-  return decisionFor(discoveryClass, presented, jurisdiction);
+  const evidence = classificationEvidenceFor(jurisdiction, presented);
+  let discoveryClass = classifyTokens(input, jurisdiction, presented);
+  if (evidence !== 'class') discoveryClass = 'unresolved';
+  const shown =
+    evidence === 'class'
+      ? presented.filter((token) => jurisdiction !== 'FL' || !isFlattenedFloridaAuthority(token))
+      : [];
+  return decisionFor(discoveryClass, shown, jurisdiction, evidence);
 }
 
 export function decideFromProvider(provider: {
@@ -396,6 +519,11 @@ export function decideFromProvider(provider: {
     provider.license_state ||
     provider.state ||
     null;
+  // Public Florida license text is a flattened copy. It is not the DFS class.
+  if (canonicalJurisdiction(jurisdiction) === 'FL') {
+    const hasStoredType = licenses.some((license) => Boolean(license.type?.trim()));
+    return decisionFor('unresolved', [], 'FL', hasStoredType ? 'loa_only' : 'absent');
+  }
   return decideDiscovery({
     jurisdiction,
     licenseTypes: licenses.map((license) => license.type),
@@ -436,7 +564,7 @@ export function licenseNumbersFromProvider(provider: {
   const seen = new Set<string>();
   for (const number of numbers) {
     if (!number || !number.trim()) continue;
-    const key = compactIdentifier(number);
+    const key = exactLicenseKey(number);
     if (!key || seen.has(key)) continue;
     seen.add(key);
     out.push(number.trim());
@@ -512,7 +640,14 @@ export function discoverySafeCategories(
   categories: readonly string[],
   explicitQualifications: readonly string[] = []
 ): string[] {
-  if (decision.discoveryClass === 'held' || decision.discoveryClass === 'excluded') return [];
+  if (
+    decision.discoveryClass === 'held' ||
+    decision.discoveryClass === 'excluded' ||
+    decision.discoveryClass === 'unresolved' ||
+    decision.discoveryClass === 'producer'
+  ) {
+    return [];
+  }
   if (decision.discoveryClass === 'title') {
     return categories.filter((category) => /title/i.test(category));
   }

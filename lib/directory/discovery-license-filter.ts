@@ -6,7 +6,7 @@
  */
 import { lookupClassification } from '@/lib/national/classification/registry';
 import {
-  compactIdentifier,
+  exactLicenseKey,
   EXPRESSIBLE_GENERAL_AGENCY_TYPES,
   looksLikeExactLicense,
   NV_CORE_QUALIFICATION_TYPES,
@@ -142,8 +142,8 @@ export function licenseInfoContainsNumberClause(licenseNumber: string): string {
 export function exactLicenseSearchOrClause(query: string): string {
   const trimmed = query.trim();
   const variants = new Set<string>([trimmed, trimmed.toUpperCase()]);
-  const compact = compactIdentifier(trimmed);
-  if (compact) variants.add(compact);
+  const exact = exactLicenseKey(trimmed);
+  if (exact) variants.add(exact);
   const parts = [`name.ilike.${trimmed}`];
   for (const variant of variants) {
     parts.push(licenseInfoContainsNumberClause(variant));

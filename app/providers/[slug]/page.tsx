@@ -17,6 +17,7 @@ import { buildMetadata } from '@/lib/seo/metadata';
 import { shareRouteOgImage } from '@/lib/seo/share-hub';
 import { JsonLd } from '@/lib/seo/json-ld';
 import { buildInsuranceAgencySchema } from '@/lib/seo/schemas';
+import { buildWebPageJsonLd } from '@/lib/seo/research-seo';
 import { decideFromProvider } from '@/lib/national/classification/discovery-policy';
 import nextDynamic from 'next/dynamic';
 import { INSURANCE_TYPES, US_STATES } from '@/lib/constants';
@@ -273,9 +274,12 @@ export default async function ProviderPage({ params, searchParams }: ProviderPag
     specialties.some((item) => /independent agency/i.test(item))
       ? 'Independent insurance agency'
       : discovery.profileLabel;
-  const classificationLine = discovery.presentedClassifications.length
-    ? `License classification: ${discovery.presentedClassifications.join('; ')}`
-    : 'License classification: held';
+  const classificationLine =
+    discovery.classificationEvidence === 'class'
+      ? discovery.presentedClassifications.length
+        ? `License classification: ${discovery.presentedClassifications.join('; ')}`
+        : 'License classification: held'
+      : 'Business license class is not stored on this listing.';
   const retrievalLines = (provider.licenses ?? [])
     .map((license) => {
       const bits = [
@@ -313,6 +317,15 @@ export default async function ProviderPage({ params, searchParams }: ProviderPag
       <ProfileViewedBeacon surface="provider_profile" state={provider.state} />
       {discovery.schemaType === 'InsuranceAgency' ? (
         <JsonLd data={buildInsuranceAgencySchema(provider)} />
+      ) : null}
+      {discovery.schemaType === 'WebPage' ? (
+        <JsonLd
+          data={buildWebPageJsonLd({
+            path: `/providers/${slug}`,
+            name: provider.name,
+            description: 'Business license class is not stored on this listing.',
+          })}
+        />
       ) : null}
 
       <div className="border-b bg-muted/20">

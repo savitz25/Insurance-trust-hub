@@ -16,6 +16,7 @@ import {
 } from './provider-count-filter';
 import { captureProviderStatementTimeout } from '@/lib/observability/sentry';
 import { headCountTimeoutError, PROVIDERS_STATEMENT_ROUTE } from '@/lib/observability/sentry-policy';
+import { DISCOVERY_POLICY_VERSION } from '@/lib/national/classification/discovery-policy';
 
 const COUNT_TTL_MS = COUNT_FRESH_MS;
 
@@ -76,13 +77,13 @@ async function queryStateCount(state: string): Promise<CachedCount> {
 
 const cachedStructuredCount = unstable_cache(
   queryStructuredCount,
-  ['provider-structured-head-count-v2'],
+  ['provider-structured-head-count-v2', DISCOVERY_POLICY_VERSION],
   { revalidate: 3600 }
 );
 
 const cachedStateCount = unstable_cache(
   queryStateCount,
-  ['provider-state-head-count-v2'],
+  ['provider-state-head-count-v2', DISCOVERY_POLICY_VERSION],
   { revalidate: 3600 }
 );
 
@@ -99,7 +100,7 @@ export function exactStructuredProviderCount(
   ids: readonly string[]
 ): Promise<HeadCount> {
   const idsCsv = [...new Set(ids.map((id) => id.trim()).filter(Boolean))].join(',');
-  const key = `structured:${state}:${field}:${idsCsv}`;
+  const key = `structured:${DISCOVERY_POLICY_VERSION}:${state}:${field}:${idsCsv}`;
   return rememberCount(key, COUNT_TTL_MS, () =>
     loadCachedCount(cachedStructuredCount(state, field, idsCsv), () =>
       queryStructuredCount(state, field, idsCsv)
@@ -109,7 +110,7 @@ export function exactStructuredProviderCount(
 
 /** Exact verified count for one state license array. Successes are reused for one hour. */
 export function exactVerifiedStateCount(state: string): Promise<HeadCount> {
-  return rememberCount(`state:${state}`, COUNT_TTL_MS, () =>
+  return rememberCount(`state:${DISCOVERY_POLICY_VERSION}:${state}`, COUNT_TTL_MS, () =>
     loadCachedCount(cachedStateCount(state), () => queryStateCount(state))
   );
 }
