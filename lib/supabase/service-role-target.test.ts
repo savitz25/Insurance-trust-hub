@@ -4,11 +4,11 @@ import test from 'node:test';
 import {
   CANONICAL_INSURANCE_SUPABASE_PROJECT_REF,
   CANONICAL_INSURANCE_SUPABASE_URL,
-} from './canonical-project.ts';
+} from './canonical-project';
 import {
   getServiceRoleSupabaseTarget,
   isInsuranceQaSupabaseAdmitted,
-} from './config.ts';
+} from './config';
 
 const CANONICAL = CANONICAL_INSURANCE_SUPABASE_PROJECT_REF;
 const FUTURE_QA = 'abcdefghij1234567890';
