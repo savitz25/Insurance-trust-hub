@@ -9,6 +9,7 @@ import { launchRegionsForHubSlug as njRegions } from '@/lib/nj/launch-regions';
 import {
   DIRECTORY_LAUNCH_NAV_WIRED,
   DIRECTORY_NAV_MAX_IN_FLIGHT,
+  directoryLaunchNavSpecs,
   loadDirectoryLaunchNav,
   marketIdsForNavHub,
   type NavCountClient,
@@ -62,8 +63,38 @@ test('every published nav hub resolves at least one count id', () => {
   const nav = loadCatalogFromSource(pageSource);
   assert.ok(nav.length > 30);
   for (const row of nav) {
-    if (row.state === 'FL') continue;
-    assert.ok(marketIdsForNavHub(row.state, row.hubSlug).length > 0, row.hubSlug);
+    assert.ok(marketIdsForNavHub(row.state, row.hubSlug).length > 0, `${row.state}:${row.hubSlug}`);
+  }
+
+  const specs = directoryLaunchNavSpecs();
+  const counties = flLaunchCountyNavRows();
+  assert.ok(counties.length > 0);
+  for (const county of counties) {
+    const spec = specs.find((row) => row.group === 'fl' && row.key === county.id);
+    assert.ok(spec, county.id);
+    assert.equal(spec.kind, 'county');
+    const job = spec.job;
+    assert.ok(job);
+    assert.equal(job.state, 'FL');
+    assert.equal(job.field, 'launch_county_id');
+    assert.deepEqual([...job.ids], [county.id]);
+  }
+
+  const members = launchCountiesForHubSlug('miami-fort-lauderdale').map((county) => county.id);
+  const south = specs.find((row) => row.group === 'fl' && row.key === 'south-florida');
+  assert.ok(south);
+  assert.equal(south.kind, 'aggregate');
+  assert.equal(south.hubHref, '/hubs/south-florida');
+  assert.equal(south.job, undefined);
+  assert.deepEqual(
+    [...(south.sumJobKeys ?? [])].sort(),
+    members.map((id) => `FL:launch_county_id:${id}`).sort()
+  );
+  for (const id of members) {
+    const uses = specs.filter(
+      (row) => row.job?.state === 'FL' && row.job.field === 'launch_county_id' && row.job.ids.includes(id)
+    );
+    assert.equal(uses.length, 1, id);
   }
 });
 
