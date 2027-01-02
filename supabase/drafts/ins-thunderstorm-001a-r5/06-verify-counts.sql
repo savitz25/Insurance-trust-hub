@@ -3,9 +3,9 @@
 -- Membership counts are the gate. Distinct provider counts are reported and are not forced.
 -- Manual holds are not part of held records: 9.
 -- Every jurisdiction and class must match the classifier. Aggregate totals cannot hide a swap.
--- No approved per-state title, excluded, or held cell was issued, so those cells are
--- stored-versus-classifier pairs. Changing a source row and running the backfill again
--- moves both sides. The absolute cells below still stop on the issued numbers.
+-- Every approved state and class cell is an absolute stop, including title, excluded,
+-- held, and unresolved. Changing a source row to force a count is not allowed.
+-- The absolute cells below stop on the issued numbers.
 -- The last statement stamps counts_verified_at only when every gate is empty.
 -- It does not change provider rows.
 -- If a gate returns a row, stop. Do not change source rows. Do not turn the feature flag on.
@@ -47,6 +47,19 @@ FROM (
     count(*) FILTER (WHERE jurisdiction = 'TX' AND discovery_class = 'agency') AS texas_agencies,
     count(*) FILTER (WHERE jurisdiction = 'NV' AND discovery_class = 'agency') AS nevada_agencies,
     count(*) FILTER (WHERE jurisdiction = 'OH' AND discovery_class = 'agency') AS ohio_agencies,
+    count(*) FILTER (WHERE jurisdiction = 'FL' AND discovery_class = 'title') AS florida_title,
+    count(*) FILTER (WHERE jurisdiction = 'FL' AND discovery_class = 'excluded') AS florida_excluded,
+    count(*) FILTER (WHERE jurisdiction = 'FL' AND discovery_class = 'held') AS florida_held,
+    count(*) FILTER (WHERE jurisdiction = 'TX' AND discovery_class = 'title') AS texas_title,
+    count(*) FILTER (WHERE jurisdiction = 'TX' AND discovery_class = 'excluded') AS texas_excluded,
+    count(*) FILTER (WHERE jurisdiction = 'TX' AND discovery_class = 'held') AS texas_held,
+    count(*) FILTER (WHERE jurisdiction = 'NV' AND discovery_class = 'title') AS nevada_title,
+    count(*) FILTER (WHERE jurisdiction = 'NV' AND discovery_class = 'excluded') AS nevada_excluded,
+    count(*) FILTER (WHERE jurisdiction = 'NV' AND discovery_class = 'held') AS nevada_held,
+    count(*) FILTER (WHERE jurisdiction = 'OH' AND discovery_class = 'title') AS ohio_title,
+    count(*) FILTER (WHERE jurisdiction = 'OH' AND discovery_class = 'excluded') AS ohio_excluded,
+    count(*) FILTER (WHERE jurisdiction = 'OH' AND discovery_class = 'held') AS ohio_held,
+    count(*) FILTER (WHERE discovery_class = 'unresolved') AS unresolved_memberships,
     count(*) FILTER (WHERE discovery_class = 'agency') AS eligible_agency_memberships,
     count(*) FILTER (WHERE discovery_class = 'title') AS title_memberships,
     count(*) FILTER (WHERE discovery_class = 'excluded') AS excluded_memberships,
@@ -66,6 +79,19 @@ WHERE florida_agencies IS DISTINCT FROM 58638
    OR texas_agencies IS DISTINCT FROM 41202
    OR nevada_agencies IS DISTINCT FROM 16742
    OR ohio_agencies IS DISTINCT FROM 4269
+   OR florida_title IS DISTINCT FROM 2639
+   OR florida_excluded IS DISTINCT FROM 36768
+   OR florida_held IS DISTINCT FROM 1
+   OR texas_title IS DISTINCT FROM 830
+   OR texas_excluded IS DISTINCT FROM 5435
+   OR texas_held IS DISTINCT FROM 0
+   OR nevada_title IS DISTINCT FROM 127
+   OR nevada_excluded IS DISTINCT FROM 1377
+   OR nevada_held IS DISTINCT FROM 1
+   OR ohio_title IS DISTINCT FROM 448
+   OR ohio_excluded IS DISTINCT FROM 532
+   OR ohio_held IS DISTINCT FROM 7
+   OR unresolved_memberships IS DISTINCT FROM 0
    OR eligible_agency_memberships IS DISTINCT FROM 120851
    OR title_memberships IS DISTINCT FROM 4044
    OR excluded_memberships IS DISTINCT FROM 44112
@@ -87,8 +113,7 @@ ORDER BY provider_id, jurisdiction;
 SELECT m.provider_id, m.jurisdiction
 FROM public.provider_discovery_membership AS m
 JOIN public.providers AS p ON p.id = m.provider_id
-WHERE m.discovery_class = 'agency'
-  AND p.verified IS DISTINCT FROM true;
+WHERE p.verified IS DISTINCT FROM true;
 
 -- A returned row means stop. A non-manual membership needs its promotion bridge.
 SELECT m.provider_id, m.jurisdiction
@@ -167,7 +192,7 @@ WITH classified AS (
   FROM public.providers AS p
   JOIN public.dfs_provider_promotions AS dpp ON dpp.provider_id = p.id
   JOIN public.dfs_producers AS dp ON dp.id = dpp.producer_id
-  WHERE p.id NOT IN (
+  WHERE p.verified IS TRUE AND p.id NOT IN (
     'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid,
     'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
     '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
@@ -177,7 +202,7 @@ WITH classified AS (
   FROM public.providers AS p
   JOIN public.tdi_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.tdi_producers AS tp ON tp.id = bridge.producer_id
-  WHERE p.id NOT IN (
+  WHERE p.verified IS TRUE AND p.id NOT IN (
     'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid,
     'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
     '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
@@ -187,7 +212,7 @@ WITH classified AS (
   FROM public.providers AS p
   JOIN public.nv_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.nv_producers AS np ON np.id = bridge.producer_id
-  WHERE p.id NOT IN (
+  WHERE p.verified IS TRUE AND p.id NOT IN (
     'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid,
     'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
     '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
@@ -197,7 +222,7 @@ WITH classified AS (
   FROM public.providers AS p
   JOIN public.odi_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.odi_producers AS op ON op.id = bridge.producer_id
-  WHERE p.id NOT IN (
+  WHERE p.verified IS TRUE AND p.id NOT IN (
     'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid,
     'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
     '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
@@ -207,7 +232,7 @@ WITH classified AS (
   FROM public.providers AS p
   JOIN public.ms_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.ms_producers AS mp ON mp.id = bridge.producer_id
-  WHERE p.id NOT IN (
+  WHERE p.verified IS TRUE AND p.id NOT IN (
     'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid,
     'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
     '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
@@ -217,7 +242,7 @@ WITH classified AS (
   FROM public.providers AS p
   JOIN public.vt_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.vt_producers AS vp ON vp.id = bridge.producer_id
-  WHERE p.id NOT IN (
+  WHERE p.verified IS TRUE AND p.id NOT IN (
     'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid,
     'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
     '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
@@ -249,12 +274,13 @@ FULL OUTER JOIN stored_class
  AND stored_class.discovery_class = expected_class.discovery_class
 WHERE expected_class.memberships IS DISTINCT FROM stored_class.memberships;
 
--- Stamp verification only when the absolute cells, the per-state class pairs,
--- the unverified-agency stop, the missing-bridge stop, and the in-scope hold stop are empty.
+-- Stamp counts_verified_at only when every absolute cell, the classifier parity,
+-- unverified memberships of any class, source linkage, and the in-scope hold stop are empty.
+-- This stamp is not activation. Final verification runs after refresh is installed.
 UPDATE public.provider_discovery_projection_status AS status
 SET counts_verified_at = now()
 WHERE status.id = 1
-  AND status.policy_version = 'ins-thunderstorm-001a-r5.2'
+  AND status.policy_version = 'ins-thunderstorm-001a-r6'
   AND status.backfill_completed_at IS NOT NULL
   AND NOT EXISTS (
     SELECT 1
@@ -264,6 +290,19 @@ WHERE status.id = 1
         count(*) FILTER (WHERE jurisdiction = 'TX' AND discovery_class = 'agency') AS texas_agencies,
         count(*) FILTER (WHERE jurisdiction = 'NV' AND discovery_class = 'agency') AS nevada_agencies,
         count(*) FILTER (WHERE jurisdiction = 'OH' AND discovery_class = 'agency') AS ohio_agencies,
+        count(*) FILTER (WHERE jurisdiction = 'FL' AND discovery_class = 'title') AS florida_title,
+        count(*) FILTER (WHERE jurisdiction = 'FL' AND discovery_class = 'excluded') AS florida_excluded,
+        count(*) FILTER (WHERE jurisdiction = 'FL' AND discovery_class = 'held') AS florida_held,
+        count(*) FILTER (WHERE jurisdiction = 'TX' AND discovery_class = 'title') AS texas_title,
+        count(*) FILTER (WHERE jurisdiction = 'TX' AND discovery_class = 'excluded') AS texas_excluded,
+        count(*) FILTER (WHERE jurisdiction = 'TX' AND discovery_class = 'held') AS texas_held,
+        count(*) FILTER (WHERE jurisdiction = 'NV' AND discovery_class = 'title') AS nevada_title,
+        count(*) FILTER (WHERE jurisdiction = 'NV' AND discovery_class = 'excluded') AS nevada_excluded,
+        count(*) FILTER (WHERE jurisdiction = 'NV' AND discovery_class = 'held') AS nevada_held,
+        count(*) FILTER (WHERE jurisdiction = 'OH' AND discovery_class = 'title') AS ohio_title,
+        count(*) FILTER (WHERE jurisdiction = 'OH' AND discovery_class = 'excluded') AS ohio_excluded,
+        count(*) FILTER (WHERE jurisdiction = 'OH' AND discovery_class = 'held') AS ohio_held,
+        count(*) FILTER (WHERE discovery_class = 'unresolved') AS unresolved_memberships,
         count(*) FILTER (WHERE discovery_class = 'agency') AS eligible_agency_memberships,
         count(*) FILTER (WHERE discovery_class = 'title') AS title_memberships,
         count(*) FILTER (WHERE discovery_class = 'excluded') AS excluded_memberships,
@@ -283,6 +322,19 @@ WHERE status.id = 1
        OR counts.texas_agencies IS DISTINCT FROM 41202
        OR counts.nevada_agencies IS DISTINCT FROM 16742
        OR counts.ohio_agencies IS DISTINCT FROM 4269
+       OR counts.florida_title IS DISTINCT FROM 2639
+       OR counts.florida_excluded IS DISTINCT FROM 36768
+       OR counts.florida_held IS DISTINCT FROM 1
+       OR counts.texas_title IS DISTINCT FROM 830
+       OR counts.texas_excluded IS DISTINCT FROM 5435
+       OR counts.texas_held IS DISTINCT FROM 0
+       OR counts.nevada_title IS DISTINCT FROM 127
+       OR counts.nevada_excluded IS DISTINCT FROM 1377
+       OR counts.nevada_held IS DISTINCT FROM 1
+       OR counts.ohio_title IS DISTINCT FROM 448
+       OR counts.ohio_excluded IS DISTINCT FROM 532
+       OR counts.ohio_held IS DISTINCT FROM 7
+       OR counts.unresolved_memberships IS DISTINCT FROM 0
        OR counts.eligible_agency_memberships IS DISTINCT FROM 120851
        OR counts.title_memberships IS DISTINCT FROM 4044
        OR counts.excluded_memberships IS DISTINCT FROM 44112
@@ -301,7 +353,7 @@ WHERE status.id = 1
         FROM public.providers AS p
         JOIN public.dfs_provider_promotions AS dpp ON dpp.provider_id = p.id
         JOIN public.dfs_producers AS dp ON dp.id = dpp.producer_id
-        WHERE p.id NOT IN (
+        WHERE p.verified IS TRUE AND p.id NOT IN (
           'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid,
           'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
           '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
@@ -311,7 +363,7 @@ WHERE status.id = 1
         FROM public.providers AS p
         JOIN public.tdi_provider_promotions AS bridge ON bridge.provider_id = p.id
         JOIN public.tdi_producers AS tp ON tp.id = bridge.producer_id
-        WHERE p.id NOT IN (
+        WHERE p.verified IS TRUE AND p.id NOT IN (
           'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid,
           'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
           '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
@@ -321,7 +373,7 @@ WHERE status.id = 1
         FROM public.providers AS p
         JOIN public.nv_provider_promotions AS bridge ON bridge.provider_id = p.id
         JOIN public.nv_producers AS np ON np.id = bridge.producer_id
-        WHERE p.id NOT IN (
+        WHERE p.verified IS TRUE AND p.id NOT IN (
           'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid,
           'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
           '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
@@ -331,7 +383,7 @@ WHERE status.id = 1
         FROM public.providers AS p
         JOIN public.odi_provider_promotions AS bridge ON bridge.provider_id = p.id
         JOIN public.odi_producers AS op ON op.id = bridge.producer_id
-        WHERE p.id NOT IN (
+        WHERE p.verified IS TRUE AND p.id NOT IN (
           'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid,
           'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
           '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
@@ -341,7 +393,7 @@ WHERE status.id = 1
         FROM public.providers AS p
         JOIN public.ms_provider_promotions AS bridge ON bridge.provider_id = p.id
         JOIN public.ms_producers AS mp ON mp.id = bridge.producer_id
-        WHERE p.id NOT IN (
+        WHERE p.verified IS TRUE AND p.id NOT IN (
           'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid,
           'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
           '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
@@ -351,7 +403,7 @@ WHERE status.id = 1
         FROM public.providers AS p
         JOIN public.vt_provider_promotions AS bridge ON bridge.provider_id = p.id
         JOIN public.vt_producers AS vp ON vp.id = bridge.producer_id
-        WHERE p.id NOT IN (
+        WHERE p.verified IS TRUE AND p.id NOT IN (
           'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid,
           'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
           '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
@@ -377,8 +429,7 @@ WHERE status.id = 1
     SELECT 1
     FROM public.provider_discovery_membership AS m
     JOIN public.providers AS p ON p.id = m.provider_id
-    WHERE m.discovery_class = 'agency'
-      AND p.verified IS DISTINCT FROM true
+    WHERE p.verified IS DISTINCT FROM true
   )
   AND NOT EXISTS (
     SELECT 1
@@ -403,6 +454,97 @@ WHERE status.id = 1
         OR (m.jurisdiction = 'VT' AND NOT EXISTS (
           SELECT 1 FROM public.vt_provider_promotions AS bridge WHERE bridge.provider_id = m.provider_id
         ))
+      )
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM public.provider_discovery_membership AS m
+    WHERE m.jurisdiction = 'FL'
+      AND m.source_table IS DISTINCT FROM 'manual_exception'
+      AND (
+        m.source_table IS DISTINCT FROM 'dfs_producers'
+        OR NOT EXISTS (
+          SELECT 1
+          FROM public.dfs_provider_promotions AS bridge
+          JOIN public.dfs_producers AS producer ON producer.id = bridge.producer_id
+          WHERE bridge.provider_id = m.provider_id
+            AND producer.id::text = m.source_record_id
+        )
+      )
+    UNION ALL
+    SELECT 1
+    FROM public.provider_discovery_membership AS m
+    WHERE m.jurisdiction = 'TX'
+      AND m.source_table IS DISTINCT FROM 'manual_exception'
+      AND (
+        m.source_table IS DISTINCT FROM 'tdi_producers'
+        OR NOT EXISTS (
+          SELECT 1
+          FROM public.tdi_provider_promotions AS bridge
+          JOIN public.tdi_producers AS producer ON producer.id = bridge.producer_id
+          WHERE bridge.provider_id = m.provider_id
+            AND producer.id::text = m.source_record_id
+        )
+      )
+    UNION ALL
+    SELECT 1
+    FROM public.provider_discovery_membership AS m
+    WHERE m.jurisdiction = 'NV'
+      AND m.source_table IS DISTINCT FROM 'manual_exception'
+      AND (
+        m.source_table IS DISTINCT FROM 'nv_producers'
+        OR NOT EXISTS (
+          SELECT 1
+          FROM public.nv_provider_promotions AS bridge
+          JOIN public.nv_producers AS producer ON producer.id = bridge.producer_id
+          WHERE bridge.provider_id = m.provider_id
+            AND producer.id::text = m.source_record_id
+        )
+      )
+    UNION ALL
+    SELECT 1
+    FROM public.provider_discovery_membership AS m
+    WHERE m.jurisdiction = 'OH'
+      AND m.source_table IS DISTINCT FROM 'manual_exception'
+      AND (
+        m.source_table IS DISTINCT FROM 'odi_producers'
+        OR NOT EXISTS (
+          SELECT 1
+          FROM public.odi_provider_promotions AS bridge
+          JOIN public.odi_producers AS producer ON producer.id = bridge.producer_id
+          WHERE bridge.provider_id = m.provider_id
+            AND producer.id::text = m.source_record_id
+        )
+      )
+    UNION ALL
+    SELECT 1
+    FROM public.provider_discovery_membership AS m
+    WHERE m.jurisdiction = 'MS'
+      AND m.source_table IS DISTINCT FROM 'manual_exception'
+      AND (
+        m.source_table IS DISTINCT FROM 'ms_producers'
+        OR NOT EXISTS (
+          SELECT 1
+          FROM public.ms_provider_promotions AS bridge
+          JOIN public.ms_producers AS producer ON producer.id = bridge.producer_id
+          WHERE bridge.provider_id = m.provider_id
+            AND producer.id::text = m.source_record_id
+        )
+      )
+    UNION ALL
+    SELECT 1
+    FROM public.provider_discovery_membership AS m
+    WHERE m.jurisdiction = 'VT'
+      AND m.source_table IS DISTINCT FROM 'manual_exception'
+      AND (
+        m.source_table IS DISTINCT FROM 'vt_producers'
+        OR NOT EXISTS (
+          SELECT 1
+          FROM public.vt_provider_promotions AS bridge
+          JOIN public.vt_producers AS producer ON producer.id = bridge.producer_id
+          WHERE bridge.provider_id = m.provider_id
+            AND producer.id::text = m.source_record_id
+        )
       )
   )
   AND NOT EXISTS (

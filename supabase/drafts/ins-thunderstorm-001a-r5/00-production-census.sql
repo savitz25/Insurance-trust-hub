@@ -3,7 +3,7 @@
 -- Run this before 02-ddl.sql. It does not call a database routine and does not
 -- require the membership table or any other new object.
 -- The expression below is the same classifier as the DDL routine in 02-ddl.sql.
--- Policy version: ins-thunderstorm-001a-r5.2
+-- Policy version: ins-thunderstorm-001a-r6
 -- On SQLSTATE 57014, stop. Do not raise statement_timeout.
 -- On SQLSTATE 55P03, stop. Do not raise lock_timeout.
 -- Do not name-join. Do not fuzzy-match. Do not re-import.
@@ -16,9 +16,13 @@
 -- manual_hold_source reports states_licensed as stored. Do not invent a jurisdiction.
 -- A state outside FL, TX, NV, OH, MS, and VT is not added to the six-state projection.
 --
--- Expected memberships: Florida agency 58638, Texas 41202, Nevada 16742, Ohio 4269,
--- Mississippi producer 815, Vermont producer 40.
--- held records: 9 are not computed here. They are the post-backfill census in 06-verify-counts.sql.
+-- Expected memberships, verified providers only: Florida agency 58638, title 2639,
+-- excluded 36768, held 1; Texas agency 41202, title 830, excluded 5435, held 0;
+-- Nevada agency 16742, title 127, excluded 1377, held 1; Ohio agency 4269, title 448,
+-- excluded 532, held 7; Mississippi producer 815; Vermont producer 40.
+-- Unresolved is 0 in each of those six states. held records: 9.
+-- Unverified promoted rows are reported and are not included in those cells.
+-- Data Pipeline measured 629 such rows. This file does not force that side count.
 
 WITH source_rows AS (
   SELECT
@@ -31,31 +35,37 @@ WITH source_rows AS (
   FROM public.providers AS p
   JOIN public.dfs_provider_promotions AS dpp ON dpp.provider_id = p.id
   JOIN public.dfs_producers AS dp ON dp.id = dpp.producer_id
+  WHERE p.verified IS TRUE
   UNION ALL
   SELECT p.id, p.name, 'TX', tp.license_types, tp.qualifications, NULL
   FROM public.providers AS p
   JOIN public.tdi_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.tdi_producers AS tp ON tp.id = bridge.producer_id
+  WHERE p.verified IS TRUE
   UNION ALL
   SELECT p.id, p.name, 'NV', np.license_types, np.qualifications, np.firm_license_type
   FROM public.providers AS p
   JOIN public.nv_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.nv_producers AS np ON np.id = bridge.producer_id
+  WHERE p.verified IS TRUE
   UNION ALL
   SELECT p.id, p.name, 'OH', op.license_types, op.qualifications, NULL
   FROM public.providers AS p
   JOIN public.odi_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.odi_producers AS op ON op.id = bridge.producer_id
+  WHERE p.verified IS TRUE
   UNION ALL
   SELECT p.id, p.name, 'MS', mp.license_types, mp.qualifications, NULL
   FROM public.providers AS p
   JOIN public.ms_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.ms_producers AS mp ON mp.id = bridge.producer_id
+  WHERE p.verified IS TRUE
   UNION ALL
   SELECT p.id, p.name, 'VT', vp.license_types, vp.qualifications, NULL
   FROM public.providers AS p
   JOIN public.vt_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.vt_producers AS vp ON vp.id = bridge.producer_id
+  WHERE p.verified IS TRUE
 ),
 classified AS (
   SELECT s.provider_id, s.name, s.jurisdiction, decided.discovery_class
@@ -125,13 +135,21 @@ classified AS (
       CROSS JOIN LATERAL unnest(shaped.tokens || shaped.quals) AS token_item(norm)
       CROSS JOIN LATERAL (
         SELECT CASE
-          WHEN s.jurisdiction = 'FL' AND norm = 'AGENCY LICENSE' THEN 'agency'
+          WHEN s.jurisdiction = 'FL' AND (
+            norm = 'AGENCY LICENSE'
+            OR regexp_replace(norm, '^(NON-?RESIDENT|NON RESIDENT|NON-?RES)\s+', '') = 'AGENCY LICENSE'
+          ) THEN 'agency'
           WHEN s.jurisdiction = 'TX' AND norm IN (
             'GENERAL LINES AGENCY', 'LIFE AGENCY', 'PERS LINES PROP AND CAS AGENCY', 'COUNTY MUTUAL AGENCY'
           ) THEN 'agency'
           WHEN s.jurisdiction = 'OH' AND norm = 'MAJOR LINES' THEN 'agency'
-          WHEN s.jurisdiction = 'FL' AND norm IN (
-            'TITLE INS AGENCY - CORP OR FIRM', 'NONRESIDENT TITLE AGENCY', 'NON-RESIDENT TITLE AGENCY'
+          WHEN s.jurisdiction = 'FL' AND (
+            norm IN (
+              'TITLE INS AGENCY - CORP OR FIRM', 'NONRESIDENT TITLE AGENCY', 'NON-RESIDENT TITLE AGENCY'
+            )
+            OR regexp_replace(norm, '^(NON-?RESIDENT|NON RESIDENT|NON-?RES)\s+', '') IN (
+              'TITLE INS AGENCY - CORP OR FIRM', 'NONRESIDENT TITLE AGENCY', 'NON-RESIDENT TITLE AGENCY'
+            )
           ) THEN 'title'
           WHEN s.jurisdiction = 'TX' AND norm = 'TITLE AGENCY' THEN 'title'
           WHEN s.jurisdiction = 'OH' AND norm IN ('TITLE', 'TITLE INSURANCE', 'TITLE INSURANCE MARKETING REP') THEN 'title'
@@ -160,6 +178,16 @@ classified AS (
             OR norm LIKE '%TRAVEL%'
             OR (norm LIKE '%CREDIT%' AND norm NOT LIKE '%CREDIT UNION%' AND norm NOT LIKE '%CHARTER%')
             OR (norm LIKE '%TITLE%' AND norm NOT LIKE '%AGENCY%')
+            OR norm LIKE '%LIMITED%'
+            OR regexp_replace(norm, '^(NON-?RESIDENT|NON RESIDENT|NON-?RES)\s+', '') IN (
+              'SERVICE WARRANTY', 'AUTOMOBILE WARRANTY', 'HOME WARRANTY', 'PUBLIC ADJUSTING FIRM',
+              'INDEPENDENT ADJUSTING FIRM', 'MANAGING GENERAL AGENT', 'REINSURANCE INTERMEDIARY BROKER',
+              'REINSURANCE INTERMEDIARY MANAGER', 'PORTABLE ELECTRONICS OR EYEWEAR - AGENT',
+              'NON-RES PORTABLE ELECTRONICS OR EYEWEAR - AGENT', 'PORTABLE ELECTRONICS OR EYEWEAR LEAD - AGENT',
+              'NON-RES PORTABLE ELECTRONICS OR EYEWEAR LEAD-AGENT', 'IN-TRANSIT & STORAGE PERS PROP', 'CREDIT',
+              'NONRESIDENT CREDIT INSURANCE AGENT', 'RESIDENT TRAVEL INSURANCE', 'NON-RESIDENT TRAVEL INSURANCE',
+              'RESIDENT MOTOR VEHICLE RENTAL', 'NON RESIDENT MOTOR VEHICLE RENTAL', 'BAIL BOND AGENCY LICENSE'
+            )
           ) THEN 'excluded'
           WHEN s.jurisdiction = 'TX' AND (
             norm IN (
@@ -187,10 +215,17 @@ classified AS (
             )
             OR norm LIKE 'LIMITED LINES%'
           ) THEN 'excluded'
-          WHEN s.jurisdiction = 'FL' AND norm IN (
-            'GEN LINES (PROP & CAS)', 'LIFE & VARIABLE ANNUITY', 'GENERAL LINES (PROP & CAS)',
-            'PERSONAL LINES AGENT', 'LIFE', 'HEALTH', 'LIFE & HEALTH', 'LIFE INCL VARIABLE ANNUITY',
-            'LIFE INCL VAR ANNUITY & HEALTH', 'CUSTOMER REPRESENTATIVE', 'TEMPORARY'
+          WHEN s.jurisdiction = 'FL' AND (
+            norm IN (
+              'GEN LINES (PROP & CAS)', 'LIFE & VARIABLE ANNUITY', 'GENERAL LINES (PROP & CAS)',
+              'PERSONAL LINES AGENT', 'LIFE', 'HEALTH', 'LIFE & HEALTH', 'LIFE INCL VARIABLE ANNUITY',
+              'LIFE INCL VAR ANNUITY & HEALTH', 'CUSTOMER REPRESENTATIVE', 'TEMPORARY'
+            )
+            OR regexp_replace(norm, '^(NON-?RESIDENT|NON RESIDENT|NON-?RES)\s+', '') IN (
+              'GEN LINES (PROP & CAS)', 'LIFE & VARIABLE ANNUITY', 'GENERAL LINES (PROP & CAS)',
+              'PERSONAL LINES AGENT', 'LIFE', 'HEALTH', 'LIFE & HEALTH', 'LIFE INCL VARIABLE ANNUITY',
+              'LIFE INCL VAR ANNUITY & HEALTH', 'CUSTOMER REPRESENTATIVE', 'TEMPORARY'
+            )
           ) THEN 'person'
           ELSE 'unknown'
         END AS tag
@@ -280,7 +315,8 @@ classified AS (
           WHERE product.norm LIKE 'LIMITED LINES%'
             OR product.norm IN (
               'LIMITED LINES', 'CREDIT', 'TRAVEL', 'CAR RENTAL', 'PORTABLE ELECTRONICS', 'BAGGAGE',
-              'SELF-SERVICE STORAGE', 'PET'
+              'SELF-SERVICE STORAGE', 'PET', 'LIMITED PORTABLE ELECTRONICS', 'LIMITED TRAVEL BAGGAGE',
+              'PERSONAL PROPERTY STORAGE', 'LIMITED RENTAL CAR', 'LIMITED CREDIT', 'LIMITED CROP'
             )
         ) THEN 'excluded'
         ELSE 'held'
@@ -291,7 +327,8 @@ classified AS (
         WHERE firm.norm LIKE 'LIMITED LINES%'
           OR firm.norm IN (
             'LIMITED LINES', 'CREDIT', 'TRAVEL', 'CAR RENTAL', 'PORTABLE ELECTRONICS', 'BAGGAGE',
-            'SELF-SERVICE STORAGE', 'PET'
+            'SELF-SERVICE STORAGE', 'PET', 'LIMITED PORTABLE ELECTRONICS', 'LIMITED TRAVEL BAGGAGE',
+            'PERSONAL PROPERTY STORAGE', 'LIMITED RENTAL CAR', 'LIMITED CREDIT', 'LIMITED CROP'
           )
       ) THEN 'excluded'
       WHEN s.jurisdiction = 'NV' THEN 'held'
@@ -302,6 +339,7 @@ classified AS (
         WHERE token_item.norm LIKE '%ADJUSTER%'
       ) THEN 'excluded'
       WHEN s.jurisdiction IN ('MS', 'VT') THEN 'producer'
+      WHEN s.jurisdiction = 'OH' AND cardinality(shaped.tokens) + cardinality(shaped.quals) = 0 THEN 'held'
       WHEN cardinality(shaped.tokens) + cardinality(shaped.quals) = 0 THEN 'unresolved'
       WHEN flags.has_agency THEN 'agency'
       WHEN flags.has_title THEN 'title'
@@ -341,11 +379,29 @@ FROM (
   FROM (
     VALUES
       ('FL', 'agency', 58638::bigint),
+      ('FL', 'title', 2639::bigint),
+      ('FL', 'excluded', 36768::bigint),
+      ('FL', 'held', 1::bigint),
+      ('FL', 'unresolved', 0::bigint),
       ('TX', 'agency', 41202::bigint),
+      ('TX', 'title', 830::bigint),
+      ('TX', 'excluded', 5435::bigint),
+      ('TX', 'held', 0::bigint),
+      ('TX', 'unresolved', 0::bigint),
       ('NV', 'agency', 16742::bigint),
+      ('NV', 'title', 127::bigint),
+      ('NV', 'excluded', 1377::bigint),
+      ('NV', 'held', 1::bigint),
+      ('NV', 'unresolved', 0::bigint),
       ('OH', 'agency', 4269::bigint),
+      ('OH', 'title', 448::bigint),
+      ('OH', 'excluded', 532::bigint),
+      ('OH', 'held', 7::bigint),
+      ('OH', 'unresolved', 0::bigint),
       ('MS', 'producer', 815::bigint),
-      ('VT', 'producer', 40::bigint)
+      ('MS', 'unresolved', 0::bigint),
+      ('VT', 'producer', 40::bigint),
+      ('VT', 'unresolved', 0::bigint)
   ) AS expected(jurisdiction, discovery_class, memberships)
   LEFT JOIN census
     ON census.jurisdiction = expected.jurisdiction
@@ -373,6 +429,11 @@ FROM (
     NULL::text,
     NULL::bigint,
     providers.id::text || ' states_licensed=' || coalesce(providers.states_licensed::text, 'null')
+      || CASE providers.id::text
+           WHEN 'f6aaca46-793c-416c-a23e-bfd6a38213c9' THEN ' approved_out_of_scope=MO license=8407824 role=agent'
+           WHEN '83e94abe-2ce1-42b6-8455-ac88806ed514' THEN ' approved_out_of_scope=WA license=1241805 role=Insurance Producer'
+           ELSE ''
+         END
   FROM public.providers AS providers
   WHERE providers.id IN (
     'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
@@ -389,5 +450,48 @@ FROM (
   CROSS JOIN LATERAL unnest(coalesce(providers.states_licensed, ARRAY[]::text[])) AS state_code
   WHERE state_code IN ('NJ', 'NC', 'MA')
   GROUP BY state_code
+  UNION ALL
+  SELECT
+    'unverified_promoted',
+    expected.jurisdiction,
+    NULL::text,
+    coalesce(actual.memberships, 0),
+    'excluded from approved published membership cells'
+  FROM (VALUES ('FL'::text), ('TX'), ('NV'), ('OH'), ('MS'), ('VT')) AS expected(jurisdiction)
+  LEFT JOIN (
+    SELECT arm.jurisdiction, count(*) AS memberships
+    FROM (
+      SELECT 'FL'::text AS jurisdiction
+      FROM public.providers AS providers
+      JOIN public.dfs_provider_promotions AS bridge ON bridge.provider_id = providers.id
+      WHERE providers.verified IS DISTINCT FROM true
+      UNION ALL
+      SELECT 'TX'
+      FROM public.providers AS providers
+      JOIN public.tdi_provider_promotions AS bridge ON bridge.provider_id = providers.id
+      WHERE providers.verified IS DISTINCT FROM true
+      UNION ALL
+      SELECT 'NV'
+      FROM public.providers AS providers
+      JOIN public.nv_provider_promotions AS bridge ON bridge.provider_id = providers.id
+      WHERE providers.verified IS DISTINCT FROM true
+      UNION ALL
+      SELECT 'OH'
+      FROM public.providers AS providers
+      JOIN public.odi_provider_promotions AS bridge ON bridge.provider_id = providers.id
+      WHERE providers.verified IS DISTINCT FROM true
+      UNION ALL
+      SELECT 'MS'
+      FROM public.providers AS providers
+      JOIN public.ms_provider_promotions AS bridge ON bridge.provider_id = providers.id
+      WHERE providers.verified IS DISTINCT FROM true
+      UNION ALL
+      SELECT 'VT'
+      FROM public.providers AS providers
+      JOIN public.vt_provider_promotions AS bridge ON bridge.provider_id = providers.id
+      WHERE providers.verified IS DISTINCT FROM true
+    ) AS arm
+    GROUP BY arm.jurisdiction
+  ) AS actual ON actual.jurisdiction = expected.jurisdiction
 ) AS report
 ORDER BY report_section, jurisdiction, discovery_class;

@@ -69,6 +69,6 @@ REVOKE ALL ON TABLE public.provider_discovery_backfill_cursor FROM authenticated
 UPDATE public.provider_discovery_projection_status
 SET access_granted_at = now()
 WHERE id = 1
-  AND policy_version = 'ins-thunderstorm-001a-r5.2'
+  AND policy_version = 'ins-thunderstorm-001a-r6'
   AND backfill_completed_at IS NOT NULL
   AND counts_verified_at IS NOT NULL;

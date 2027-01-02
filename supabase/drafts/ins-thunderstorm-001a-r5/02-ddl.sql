@@ -27,6 +27,7 @@ DECLARE
   raw text;
   part text;
   norm text;
+  core text;
   tokens text[] := ARRAY[]::text[];
   quals text[] := ARRAY[]::text[];
   license_tokens text[] := ARRAY[]::text[];
@@ -168,7 +169,8 @@ BEGIN
       FOREACH norm IN ARRAY products LOOP
         IF norm LIKE 'LIMITED LINES%' OR norm IN (
           'LIMITED LINES', 'CREDIT', 'TRAVEL', 'CAR RENTAL', 'PORTABLE ELECTRONICS', 'BAGGAGE',
-          'SELF-SERVICE STORAGE', 'PET'
+          'SELF-SERVICE STORAGE', 'PET', 'LIMITED PORTABLE ELECTRONICS', 'LIMITED TRAVEL BAGGAGE',
+          'PERSONAL PROPERTY STORAGE', 'LIMITED RENTAL CAR', 'LIMITED CREDIT', 'LIMITED CROP'
         ) THEN
           RETURN 'excluded';
         END IF;
@@ -179,7 +181,8 @@ BEGIN
     FOREACH norm IN ARRAY license_tokens LOOP
       IF norm LIKE 'LIMITED LINES%' OR norm IN (
         'LIMITED LINES', 'CREDIT', 'TRAVEL', 'CAR RENTAL', 'PORTABLE ELECTRONICS', 'BAGGAGE',
-        'SELF-SERVICE STORAGE', 'PET'
+        'SELF-SERVICE STORAGE', 'PET', 'LIMITED PORTABLE ELECTRONICS', 'LIMITED TRAVEL BAGGAGE',
+        'PERSONAL PROPERTY STORAGE', 'LIMITED RENTAL CAR', 'LIMITED CREDIT', 'LIMITED CROP'
       ) THEN
         RETURN 'excluded';
       END IF;
@@ -200,8 +203,9 @@ BEGIN
   END IF;
 
   FOREACH norm IN ARRAY tokens || quals LOOP
+    core := regexp_replace(norm, '^(NON-?RESIDENT|NON RESIDENT|NON-?RES)\s+', '');
     IF jurisdiction = 'FL' AND (
-      norm = 'AGENCY LICENSE'
+      norm = 'AGENCY LICENSE' OR core = 'AGENCY LICENSE'
     ) THEN
       has_agency := true;
     ELSIF jurisdiction = 'TX' AND norm IN (
@@ -210,8 +214,13 @@ BEGIN
       has_agency := true;
     ELSIF jurisdiction = 'OH' AND norm = 'MAJOR LINES' THEN
       has_agency := true;
-    ELSIF jurisdiction = 'FL' AND norm IN (
-      'TITLE INS AGENCY - CORP OR FIRM', 'NONRESIDENT TITLE AGENCY', 'NON-RESIDENT TITLE AGENCY'
+    ELSIF jurisdiction = 'FL' AND (
+      norm IN (
+        'TITLE INS AGENCY - CORP OR FIRM', 'NONRESIDENT TITLE AGENCY', 'NON-RESIDENT TITLE AGENCY'
+      )
+      OR core IN (
+        'TITLE INS AGENCY - CORP OR FIRM', 'NONRESIDENT TITLE AGENCY', 'NON-RESIDENT TITLE AGENCY'
+      )
     ) THEN
       has_title := true;
     ELSIF jurisdiction = 'TX' AND norm = 'TITLE AGENCY' THEN
@@ -247,6 +256,17 @@ BEGIN
       OR norm LIKE '%TRAVEL%'
       OR (norm LIKE '%CREDIT%' AND norm NOT LIKE '%CREDIT UNION%' AND norm NOT LIKE '%CHARTER%')
       OR (norm LIKE '%TITLE%' AND norm NOT LIKE '%AGENCY%')
+      OR norm LIKE '%LIMITED%'
+      OR core LIKE '%LIMITED%'
+      OR core IN (
+        'SERVICE WARRANTY', 'AUTOMOBILE WARRANTY', 'HOME WARRANTY', 'PUBLIC ADJUSTING FIRM',
+        'INDEPENDENT ADJUSTING FIRM', 'MANAGING GENERAL AGENT', 'REINSURANCE INTERMEDIARY BROKER',
+        'REINSURANCE INTERMEDIARY MANAGER', 'PORTABLE ELECTRONICS OR EYEWEAR - AGENT',
+        'NON-RES PORTABLE ELECTRONICS OR EYEWEAR - AGENT', 'PORTABLE ELECTRONICS OR EYEWEAR LEAD - AGENT',
+        'NON-RES PORTABLE ELECTRONICS OR EYEWEAR LEAD-AGENT', 'IN-TRANSIT & STORAGE PERS PROP', 'CREDIT',
+        'NONRESIDENT CREDIT INSURANCE AGENT', 'RESIDENT TRAVEL INSURANCE', 'NON-RESIDENT TRAVEL INSURANCE',
+        'RESIDENT MOTOR VEHICLE RENTAL', 'NON RESIDENT MOTOR VEHICLE RENTAL', 'BAIL BOND AGENCY LICENSE'
+      )
     ) THEN
       has_excluded := true;
     ELSIF jurisdiction = 'TX' AND (
@@ -277,10 +297,17 @@ BEGIN
       OR norm LIKE 'LIMITED LINES%'
     ) THEN
       has_excluded := true;
-    ELSIF jurisdiction = 'FL' AND norm IN (
-      'GEN LINES (PROP & CAS)', 'LIFE & VARIABLE ANNUITY', 'GENERAL LINES (PROP & CAS)',
-      'PERSONAL LINES AGENT', 'LIFE', 'HEALTH', 'LIFE & HEALTH', 'LIFE INCL VARIABLE ANNUITY',
-      'LIFE INCL VAR ANNUITY & HEALTH', 'CUSTOMER REPRESENTATIVE', 'TEMPORARY'
+    ELSIF jurisdiction = 'FL' AND (
+      norm IN (
+        'GEN LINES (PROP & CAS)', 'LIFE & VARIABLE ANNUITY', 'GENERAL LINES (PROP & CAS)',
+        'PERSONAL LINES AGENT', 'LIFE', 'HEALTH', 'LIFE & HEALTH', 'LIFE INCL VARIABLE ANNUITY',
+        'LIFE INCL VAR ANNUITY & HEALTH', 'CUSTOMER REPRESENTATIVE', 'TEMPORARY'
+      )
+      OR core IN (
+        'GEN LINES (PROP & CAS)', 'LIFE & VARIABLE ANNUITY', 'GENERAL LINES (PROP & CAS)',
+        'PERSONAL LINES AGENT', 'LIFE', 'HEALTH', 'LIFE & HEALTH', 'LIFE INCL VARIABLE ANNUITY',
+        'LIFE INCL VAR ANNUITY & HEALTH', 'CUSTOMER REPRESENTATIVE', 'TEMPORARY'
+      )
     ) THEN
       NULL;
     ELSE
@@ -292,12 +319,20 @@ BEGIN
         'PERSONAL LINES AGENT', 'LIFE', 'HEALTH', 'LIFE & HEALTH', 'LIFE INCL VARIABLE ANNUITY',
         'LIFE INCL VAR ANNUITY & HEALTH', 'CUSTOMER REPRESENTATIVE', 'TEMPORARY'
       )
+      OR core IN (
+        'GEN LINES (PROP & CAS)', 'LIFE & VARIABLE ANNUITY', 'GENERAL LINES (PROP & CAS)',
+        'PERSONAL LINES AGENT', 'LIFE', 'HEALTH', 'LIFE & HEALTH', 'LIFE INCL VARIABLE ANNUITY',
+        'LIFE INCL VAR ANNUITY & HEALTH', 'CUSTOMER REPRESENTATIVE', 'TEMPORARY'
+      )
     ) THEN
       seen := seen || norm;
     END IF;
   END LOOP;
 
   IF cardinality(tokens) + cardinality(quals) = 0 THEN
+    IF jurisdiction = 'OH' THEN
+      RETURN 'held';
+    END IF;
     RETURN 'unresolved';
   END IF;
   IF has_agency THEN
@@ -320,7 +355,7 @@ END;
 $fn$;
 
 COMMENT ON FUNCTION public.r5_discovery_class(text, text[], text[], text) IS
-  'INS-THUNDERSTORM-001A-R5 policy ins-thunderstorm-001a-r5.2. NOT APPLIED until this draft is authorized. Mirrors discovery-policy.ts. Do not edit source rows when a count gate disagrees.';
+  'INS-THUNDERSTORM-001A-R5 policy ins-thunderstorm-001a-r6. NOT APPLIED until this draft is authorized. Mirrors discovery-policy.ts. Do not edit source rows when a count gate disagrees.';
 
 CREATE TABLE IF NOT EXISTS public.provider_discovery_membership (
   provider_id uuid NOT NULL REFERENCES public.providers (id) ON DELETE CASCADE,
@@ -404,11 +439,15 @@ CREATE TABLE IF NOT EXISTS public.provider_discovery_projection_status (
   backfill_completed_at timestamptz,
   counts_verified_at timestamptz,
   access_granted_at timestamptz,
-  refresh_installed_at timestamptz
+  refresh_installed_at timestamptz,
+  final_verified_at timestamptz
 );
 
+ALTER TABLE public.provider_discovery_projection_status
+  ADD COLUMN IF NOT EXISTS final_verified_at timestamptz;
+
 COMMENT ON TABLE public.provider_discovery_projection_status IS
-  'One row. Activation requires backfill, count verification, access, and refresh stamps. Backfill alone is not authorization. NOT APPLIED from the R5 candidate.';
+  'One row. Activation requires backfill, count verification, access, refresh, and final verification after refresh. Backfill alone is not authorization. NOT APPLIED from the R6 candidate.';
 
 ALTER TABLE public.provider_discovery_projection_status ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.provider_discovery_projection_status FORCE ROW LEVEL SECURITY;

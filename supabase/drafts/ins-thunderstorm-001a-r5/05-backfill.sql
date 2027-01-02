@@ -16,7 +16,7 @@
 -- License numbers use r5_fold_license_numbers: every stored number, no fixed slot.
 -- Whitespace is removed. Punctuation and leading zeros stay.
 -- If a later count gate disagrees, stop. Do not change source rows to force a count.
--- Policy version ins-thunderstorm-001a-r5.2.
+-- Policy version ins-thunderstorm-001a-r6.
 
 SET lock_timeout = '3s';
 SET statement_timeout = '20s';
@@ -62,6 +62,7 @@ BEGIN
       JOIN public.dfs_provider_promotions AS dpp ON dpp.provider_id = p.id
       JOIN public.dfs_producers AS dp ON dp.id = dpp.producer_id
       WHERE p.id > cursor_id
+        AND p.verified IS TRUE
       ORDER BY p.id
       LIMIT 2000
     ),
@@ -82,7 +83,7 @@ BEGIN
         batch.license_numbers_folded,
         'dfs_producers',
         batch.producer_id::text,
-        'ins-thunderstorm-001a-r5.2'
+        'ins-thunderstorm-001a-r6'
       FROM batch
       ON CONFLICT (provider_id, jurisdiction) DO UPDATE
       SET discovery_class = EXCLUDED.discovery_class,
@@ -95,7 +96,8 @@ BEGIN
       WHERE provider_discovery_membership.source_table IS DISTINCT FROM 'manual_exception'
       RETURNING provider_id
     )
-    SELECT count(batch.provider_id)::integer, max(batch.provider_id)
+    SELECT count(batch.provider_id)::integer,
+           (SELECT picked.provider_id FROM batch AS picked ORDER BY picked.provider_id DESC LIMIT 1)
       INTO written, last_id
     FROM batch
     LEFT JOIN written_rows ON written_rows.provider_id = batch.provider_id;
@@ -108,6 +110,7 @@ BEGIN
       JOIN public.tdi_provider_promotions AS bridge ON bridge.provider_id = p.id
       JOIN public.tdi_producers AS tp ON tp.id = bridge.producer_id
       WHERE p.id > cursor_id
+        AND p.verified IS TRUE
       ORDER BY p.id
       LIMIT 2000
     ),
@@ -119,7 +122,7 @@ BEGIN
       SELECT batch.provider_id, 'TX', batch.discovery_class,
              CASE WHEN batch.discovery_class = 'unresolved' THEN 'absent' ELSE 'class' END,
              batch.license_numbers_folded, 'tdi_producers', batch.producer_id::text,
-             'ins-thunderstorm-001a-r5.2'
+             'ins-thunderstorm-001a-r6'
       FROM batch
       ON CONFLICT (provider_id, jurisdiction) DO UPDATE
       SET discovery_class = EXCLUDED.discovery_class,
@@ -132,7 +135,8 @@ BEGIN
       WHERE provider_discovery_membership.source_table IS DISTINCT FROM 'manual_exception'
       RETURNING provider_id
     )
-    SELECT count(batch.provider_id)::integer, max(batch.provider_id)
+    SELECT count(batch.provider_id)::integer,
+           (SELECT picked.provider_id FROM batch AS picked ORDER BY picked.provider_id DESC LIMIT 1)
       INTO written, last_id
     FROM batch
     LEFT JOIN written_rows ON written_rows.provider_id = batch.provider_id;
@@ -145,6 +149,7 @@ BEGIN
       JOIN public.nv_provider_promotions AS bridge ON bridge.provider_id = p.id
       JOIN public.nv_producers AS np ON np.id = bridge.producer_id
       WHERE p.id > cursor_id
+        AND p.verified IS TRUE
       ORDER BY p.id
       LIMIT 2000
     ),
@@ -156,7 +161,7 @@ BEGIN
       SELECT batch.provider_id, 'NV', batch.discovery_class,
              CASE WHEN batch.discovery_class = 'unresolved' THEN 'absent' ELSE 'class' END,
              batch.license_numbers_folded, 'nv_producers', batch.producer_id::text,
-             'ins-thunderstorm-001a-r5.2'
+             'ins-thunderstorm-001a-r6'
       FROM batch
       ON CONFLICT (provider_id, jurisdiction) DO UPDATE
       SET discovery_class = EXCLUDED.discovery_class,
@@ -169,7 +174,8 @@ BEGIN
       WHERE provider_discovery_membership.source_table IS DISTINCT FROM 'manual_exception'
       RETURNING provider_id
     )
-    SELECT count(batch.provider_id)::integer, max(batch.provider_id)
+    SELECT count(batch.provider_id)::integer,
+           (SELECT picked.provider_id FROM batch AS picked ORDER BY picked.provider_id DESC LIMIT 1)
       INTO written, last_id
     FROM batch
     LEFT JOIN written_rows ON written_rows.provider_id = batch.provider_id;
@@ -177,11 +183,18 @@ BEGIN
     WITH batch AS (
       SELECT p.id AS provider_id, op.id AS producer_id,
              public.r5_discovery_class('OH', op.license_types, op.qualifications, NULL) AS discovery_class,
+             CASE
+               WHEN coalesce(cardinality(op.license_types), 0) = 0
+                AND coalesce(cardinality(op.qualifications), 0) = 0 THEN 'absent'
+               WHEN public.r5_discovery_class('OH', op.license_types, op.qualifications, NULL) = 'unresolved' THEN 'absent'
+               ELSE 'class'
+             END AS classification_evidence,
              public.r5_fold_license_numbers(p.license_info, op.license_number) AS license_numbers_folded
       FROM public.providers AS p
       JOIN public.odi_provider_promotions AS bridge ON bridge.provider_id = p.id
       JOIN public.odi_producers AS op ON op.id = bridge.producer_id
       WHERE p.id > cursor_id
+        AND p.verified IS TRUE
       ORDER BY p.id
       LIMIT 2000
     ),
@@ -191,9 +204,9 @@ BEGIN
         license_numbers_folded, source_table, source_record_id, policy_version
       )
       SELECT batch.provider_id, 'OH', batch.discovery_class,
-             CASE WHEN batch.discovery_class = 'unresolved' THEN 'absent' ELSE 'class' END,
+             batch.classification_evidence,
              batch.license_numbers_folded, 'odi_producers', batch.producer_id::text,
-             'ins-thunderstorm-001a-r5.2'
+             'ins-thunderstorm-001a-r6'
       FROM batch
       ON CONFLICT (provider_id, jurisdiction) DO UPDATE
       SET discovery_class = EXCLUDED.discovery_class,
@@ -206,7 +219,8 @@ BEGIN
       WHERE provider_discovery_membership.source_table IS DISTINCT FROM 'manual_exception'
       RETURNING provider_id
     )
-    SELECT count(batch.provider_id)::integer, max(batch.provider_id)
+    SELECT count(batch.provider_id)::integer,
+           (SELECT picked.provider_id FROM batch AS picked ORDER BY picked.provider_id DESC LIMIT 1)
       INTO written, last_id
     FROM batch
     LEFT JOIN written_rows ON written_rows.provider_id = batch.provider_id;
@@ -219,6 +233,7 @@ BEGIN
       JOIN public.ms_provider_promotions AS bridge ON bridge.provider_id = p.id
       JOIN public.ms_producers AS mp ON mp.id = bridge.producer_id
       WHERE p.id > cursor_id
+        AND p.verified IS TRUE
       ORDER BY p.id
       LIMIT 2000
     ),
@@ -230,7 +245,7 @@ BEGIN
       SELECT batch.provider_id, 'MS', batch.discovery_class,
              CASE WHEN batch.discovery_class = 'unresolved' THEN 'absent' ELSE 'class' END,
              batch.license_numbers_folded, 'ms_producers', batch.producer_id::text,
-             'ins-thunderstorm-001a-r5.2'
+             'ins-thunderstorm-001a-r6'
       FROM batch
       ON CONFLICT (provider_id, jurisdiction) DO UPDATE
       SET discovery_class = EXCLUDED.discovery_class,
@@ -243,7 +258,8 @@ BEGIN
       WHERE provider_discovery_membership.source_table IS DISTINCT FROM 'manual_exception'
       RETURNING provider_id
     )
-    SELECT count(batch.provider_id)::integer, max(batch.provider_id)
+    SELECT count(batch.provider_id)::integer,
+           (SELECT picked.provider_id FROM batch AS picked ORDER BY picked.provider_id DESC LIMIT 1)
       INTO written, last_id
     FROM batch
     LEFT JOIN written_rows ON written_rows.provider_id = batch.provider_id;
@@ -256,6 +272,7 @@ BEGIN
       JOIN public.vt_provider_promotions AS bridge ON bridge.provider_id = p.id
       JOIN public.vt_producers AS vp ON vp.id = bridge.producer_id
       WHERE p.id > cursor_id
+        AND p.verified IS TRUE
       ORDER BY p.id
       LIMIT 2000
     ),
@@ -267,7 +284,7 @@ BEGIN
       SELECT batch.provider_id, 'VT', batch.discovery_class,
              CASE WHEN batch.discovery_class = 'unresolved' THEN 'absent' ELSE 'class' END,
              batch.license_numbers_folded, 'vt_producers', batch.producer_id::text,
-             'ins-thunderstorm-001a-r5.2'
+             'ins-thunderstorm-001a-r6'
       FROM batch
       ON CONFLICT (provider_id, jurisdiction) DO UPDATE
       SET discovery_class = EXCLUDED.discovery_class,
@@ -280,7 +297,8 @@ BEGIN
       WHERE provider_discovery_membership.source_table IS DISTINCT FROM 'manual_exception'
       RETURNING provider_id
     )
-    SELECT count(batch.provider_id)::integer, max(batch.provider_id)
+    SELECT count(batch.provider_id)::integer,
+           (SELECT picked.provider_id FROM batch AS picked ORDER BY picked.provider_id DESC LIMIT 1)
       INTO written, last_id
     FROM batch
     LEFT JOIN written_rows ON written_rows.provider_id = batch.provider_id;
@@ -331,7 +349,7 @@ SELECT
   ARRAY[]::text[],
   'manual_exception',
   'c5f1e44f-8f30-4104-a49b-7ca721ad75ad',
-  'ins-thunderstorm-001a-r5.2'
+  'ins-thunderstorm-001a-r6'
 WHERE EXISTS (
   SELECT 1 FROM public.providers WHERE id = 'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid
 )
@@ -341,7 +359,7 @@ SET
   classification_evidence = 'class',
   source_table = 'manual_exception',
   source_record_id = 'c5f1e44f-8f30-4104-a49b-7ca721ad75ad',
-  policy_version = 'ins-thunderstorm-001a-r5.2',
+  policy_version = 'ins-thunderstorm-001a-r6',
   projected_at = now();
 
 INSERT INTO public.provider_discovery_membership (
@@ -356,7 +374,7 @@ SELECT
   ARRAY[]::text[],
   'manual_exception',
   'c5f1e44f-8f30-4104-a49b-7ca721ad75ad',
-  'ins-thunderstorm-001a-r5.2'
+  'ins-thunderstorm-001a-r6'
 WHERE EXISTS (
   SELECT 1 FROM public.providers WHERE id = 'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid
 )
@@ -366,7 +384,7 @@ SET
   classification_evidence = 'class',
   source_table = 'manual_exception',
   source_record_id = 'c5f1e44f-8f30-4104-a49b-7ca721ad75ad',
-  policy_version = 'ins-thunderstorm-001a-r5.2',
+  policy_version = 'ins-thunderstorm-001a-r6',
   projected_at = now();
 
 -- BBS Insurance Inc and 1ST WIN INSURANCE, LLC. Hold only states already on the provider.
@@ -383,7 +401,7 @@ SELECT
   ARRAY[]::text[],
   'manual_exception',
   p.id::text,
-  'ins-thunderstorm-001a-r5.2'
+  'ins-thunderstorm-001a-r6'
 FROM public.providers AS p
 CROSS JOIN LATERAL unnest(p.states_licensed) AS state_code
 WHERE p.id IN (
@@ -397,7 +415,7 @@ SET
   classification_evidence = 'class',
   source_table = 'manual_exception',
   source_record_id = EXCLUDED.source_record_id,
-  policy_version = 'ins-thunderstorm-001a-r5.2',
+  policy_version = 'ins-thunderstorm-001a-r6',
   projected_at = now();
 
 -- Stamp backfill only. This does not authorize activation.
@@ -405,7 +423,7 @@ SET
 -- Do not require BBS or 1ST WIN to have an in-scope membership. A state
 -- outside FL, TX, NV, OH, MS, and VT is not added and does not block this stamp.
 INSERT INTO public.provider_discovery_projection_status (id, policy_version, backfill_completed_at)
-SELECT 1, 'ins-thunderstorm-001a-r5.2', now()
+SELECT 1, 'ins-thunderstorm-001a-r6', now()
 WHERE (
   SELECT count(*)
   FROM public.provider_discovery_backfill_cursor

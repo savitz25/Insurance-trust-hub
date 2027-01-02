@@ -21,7 +21,7 @@
 -- Title eligibility is Title Agency only. Title Direct Operations is excluded, not title.
 -- Nevada title eligibility is Resident Title Agency and Non-Resident Title Agency only.
 -- Non-Resident Title Plant is excluded, not title.
--- Policy version: ins-thunderstorm-001a-r5.2
+-- Policy version: ins-thunderstorm-001a-r6
 --
 -- Expected membership counts. This file does not compute a live delta and does not force them.
 -- Florida agency memberships: 58638
@@ -53,6 +53,7 @@ FROM (
   FROM public.providers AS p
   JOIN public.dfs_provider_promotions AS dpp ON dpp.provider_id = p.id
   JOIN public.dfs_producers AS dp ON dp.id = dpp.producer_id
+  WHERE p.verified IS TRUE
   UNION ALL
   SELECT
     p.id,
@@ -61,6 +62,7 @@ FROM (
   FROM public.providers AS p
   JOIN public.tdi_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.tdi_producers AS tp ON tp.id = bridge.producer_id
+  WHERE p.verified IS TRUE
   UNION ALL
   SELECT
     p.id,
@@ -69,6 +71,7 @@ FROM (
   FROM public.providers AS p
   JOIN public.nv_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.nv_producers AS np ON np.id = bridge.producer_id
+  WHERE p.verified IS TRUE
   UNION ALL
   SELECT
     p.id,
@@ -77,6 +80,7 @@ FROM (
   FROM public.providers AS p
   JOIN public.odi_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.odi_producers AS op ON op.id = bridge.producer_id
+  WHERE p.verified IS TRUE
   UNION ALL
   SELECT
     p.id,
@@ -85,6 +89,7 @@ FROM (
   FROM public.providers AS p
   JOIN public.ms_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.ms_producers AS mp ON mp.id = bridge.producer_id
+  WHERE p.verified IS TRUE
   UNION ALL
   SELECT
     p.id,
@@ -93,6 +98,7 @@ FROM (
   FROM public.providers AS p
   JOIN public.vt_provider_promotions AS bridge ON bridge.provider_id = p.id
   JOIN public.vt_producers AS vp ON vp.id = bridge.producer_id
+  WHERE p.verified IS TRUE
 ) AS classified
 GROUP BY jurisdiction, discovery_class
 ORDER BY jurisdiction, discovery_class;
@@ -143,20 +149,38 @@ WHERE state_code IN ('NJ', 'NC', 'MA')
 GROUP BY state_code
 ORDER BY state_code;
 
--- Approved agency and producer cells. A returned row means stop.
--- Title, excluded, and held cells are in the grouped result above.
--- Their approved figures are the totals in 06-verify-counts.sql, not per-state cells.
+-- Approved cells. A returned row means stop.
+-- Unverified providers are excluded. Title, excluded, held, and unresolved
+-- cells are part of this gate.
 SELECT expected.jurisdiction, expected.discovery_class,
        expected.memberships AS expected_memberships,
        coalesce(actual.memberships, 0) AS actual_memberships
 FROM (
   VALUES
     ('FL', 'agency', 58638),
+    ('FL', 'title', 2639),
+    ('FL', 'excluded', 36768),
+    ('FL', 'held', 1),
+    ('FL', 'unresolved', 0),
     ('TX', 'agency', 41202),
+    ('TX', 'title', 830),
+    ('TX', 'excluded', 5435),
+    ('TX', 'held', 0),
+    ('TX', 'unresolved', 0),
     ('NV', 'agency', 16742),
+    ('NV', 'title', 127),
+    ('NV', 'excluded', 1377),
+    ('NV', 'held', 1),
+    ('NV', 'unresolved', 0),
     ('OH', 'agency', 4269),
+    ('OH', 'title', 448),
+    ('OH', 'excluded', 532),
+    ('OH', 'held', 7),
+    ('OH', 'unresolved', 0),
     ('MS', 'producer', 815),
-    ('VT', 'producer', 40)
+    ('MS', 'unresolved', 0),
+    ('VT', 'producer', 40),
+    ('VT', 'unresolved', 0)
 ) AS expected(jurisdiction, discovery_class, memberships)
 LEFT JOIN (
   SELECT jurisdiction, discovery_class, count(*) AS memberships
@@ -166,31 +190,37 @@ LEFT JOIN (
     FROM public.providers AS p
     JOIN public.dfs_provider_promotions AS dpp ON dpp.provider_id = p.id
     JOIN public.dfs_producers AS dp ON dp.id = dpp.producer_id
+    WHERE p.verified IS TRUE
     UNION ALL
     SELECT 'TX', public.r5_discovery_class('TX', tp.license_types, tp.qualifications, NULL)
     FROM public.providers AS p
     JOIN public.tdi_provider_promotions AS bridge ON bridge.provider_id = p.id
     JOIN public.tdi_producers AS tp ON tp.id = bridge.producer_id
+    WHERE p.verified IS TRUE
     UNION ALL
     SELECT 'NV', public.r5_discovery_class('NV', np.license_types, np.qualifications, np.firm_license_type)
     FROM public.providers AS p
     JOIN public.nv_provider_promotions AS bridge ON bridge.provider_id = p.id
     JOIN public.nv_producers AS np ON np.id = bridge.producer_id
+    WHERE p.verified IS TRUE
     UNION ALL
     SELECT 'OH', public.r5_discovery_class('OH', op.license_types, op.qualifications, NULL)
     FROM public.providers AS p
     JOIN public.odi_provider_promotions AS bridge ON bridge.provider_id = p.id
     JOIN public.odi_producers AS op ON op.id = bridge.producer_id
+    WHERE p.verified IS TRUE
     UNION ALL
     SELECT 'MS', public.r5_discovery_class('MS', mp.license_types, mp.qualifications, NULL)
     FROM public.providers AS p
     JOIN public.ms_provider_promotions AS bridge ON bridge.provider_id = p.id
     JOIN public.ms_producers AS mp ON mp.id = bridge.producer_id
+    WHERE p.verified IS TRUE
     UNION ALL
     SELECT 'VT', public.r5_discovery_class('VT', vp.license_types, vp.qualifications, NULL)
     FROM public.providers AS p
     JOIN public.vt_provider_promotions AS bridge ON bridge.provider_id = p.id
     JOIN public.vt_producers AS vp ON vp.id = bridge.producer_id
+    WHERE p.verified IS TRUE
   ) AS classified
   GROUP BY jurisdiction, discovery_class
 ) AS actual USING (jurisdiction, discovery_class)

@@ -4,13 +4,13 @@ Status: NOT AUTHORIZED. Proposal only. Do not execute the SQL in this document. 
 
 The in-memory policy in `lib/national/classification/discovery-policy.ts` remains the eligibility rule until the membership projection is authorized. Live directory, hub, and count queries stay on the current Florida predicate while `INS_THUNDERSTORM_001A_DISCOVERY_PROJECTION` is unset. `expressibleGeneralAgencyOrClause` stays unused. Sitemap provider URLs stay empty.
 
-`DISCOVERY_POLICY_VERSION` is `ins-thunderstorm-001a-r5.2`. Head-count cache keys `provider-structured-head-count-v2` and `provider-state-head-count-v2` include it. `stateDirectoryEligibilityPolicy` appends `discovery-policy:ins-thunderstorm-001a-r5.2`. `STATE_DIRECTORY_CACHE_RELEASED` stays false. Directory-result caching stays disabled. Do not bump `CLASSIFICATION_REGISTRY_VERSION`. Do not add a JSON or to those counts. Do not raise `statement_timeout`.
+`DISCOVERY_POLICY_VERSION` is `ins-thunderstorm-001a-r6`. Head-count cache keys `provider-structured-head-count-v2` and `provider-state-head-count-v2` include it. `stateDirectoryEligibilityPolicy` appends `discovery-policy:ins-thunderstorm-001a-r6`. `STATE_DIRECTORY_CACHE_RELEASED` stays false. Directory-result caching stays disabled. Do not bump `CLASSIFICATION_REGISTRY_VERSION`. Do not add a JSON or to those counts. Do not raise `statement_timeout`.
 
 ## Robots gate
 
 Profile robots stay `noIndex: !verified` while the classification projection is absent, incomplete, unverified, or disabled. Merging this application code does not activate `decideFromProvider` as the robots determination. The second term is `discoveryRobotsNoIndex`, and that term is false unless the server flag equals `authorized` and the membership read returns status `ready` with no index-eligible membership. A missing table, empty rows, RLS denial, or query error preserves the existing robots behavior.
 
-The flag is read only on the server. It is not a `NEXT_PUBLIC` variable. This candidate does not set it. The status row authorizes activation only when `backfill_completed_at`, `counts_verified_at`, `access_granted_at`, and `refresh_installed_at` are all set for this policy version. Backfill alone does not.
+The flag is read only on the server. It is not a `NEXT_PUBLIC` variable. This candidate does not set it. The status row authorizes activation only when `backfill_completed_at`, `counts_verified_at`, `access_granted_at`, `refresh_installed_at`, and `final_verified_at` are all set for this policy version. Backfill alone does not. Count verification before refresh does not. Final verification runs only after refresh protection is installed.
 
 ## Why a projection is required
 
@@ -30,7 +30,7 @@ Membership classes are `agency`, `title`, `excluded`, `held`, `unresolved`, and 
 
 Mississippi and Vermont producer memberships use `producer`: indexable, outside provider sitemaps, schema null, label `Producer license on record`. Adjuster tokens stay `excluded`.
 
-After a separate authorization, Florida, Texas, Nevada, and Ohio general-agency lists use an inner membership filter on `discovery_class = 'agency'` and that jurisdiction, before `range()`. Mississippi and Vermont browse uses `discovery_class = 'producer'`, with a producer label and a producer count. Those rows are not qualified general agencies and are not part of the 120851 agency memberships. A national browse with no state stays on `agency`. Exact license lookup does not also require an agency membership. Held, excluded, title, and producer rows stay reachable by exact name and exact license. The folded key is uppercase with whitespace removed. Punctuation and leading zeros stay. `000123` does not match `123`. `L 125571` matches `L125571`. `L-125571` does not. A punctuation collision is reported and does not select an entity.
+After a separate authorization, Florida, Texas, Nevada, and Ohio general-agency lists use an inner membership filter on `discovery_class = 'agency'` and that jurisdiction, before `range()`. Mississippi and Vermont browse uses `discovery_class = 'producer'`, with a producer label and a producer count. Those rows are not qualified general agencies and are not part of the 120851 agency memberships. A national browse with no state, and any ZIP browse, keeps the existing license predicate. Those reads do not inner-join a membership, so a provider outside the six projected jurisdictions stays listed. Exact license lookup does not also require an agency membership. Held, excluded, title, and producer rows stay reachable by exact name and exact license. The folded key is uppercase with whitespace removed. Punctuation and leading zeros stay. `000123` does not match `123`. `L 125571` matches `L125571`. `L-125571` does not. A punctuation collision is reported and does not select an entity.
 
 The live sitemap array stays `[]`.
 
@@ -51,8 +51,8 @@ If the promotion link is missing, write no membership row and report the provide
 These three provider ids are the closed set. There is no general bypass.
 
 - Opero / Menlo `c5f1e44f-8f30-4104-a49b-7ca721ad75ad`: Texas `agency` and Vermont `producer` only. This does not classify California, Idaho, or any other jurisdiction. The Menlo test fixture id is different and is not this record.
-- BBS Insurance Inc `f6aaca46-793c-416c-a23e-bfd6a38213c9`: explicit hold. No source file in this candidate stores `states_licensed` for this id. The census reports the stored array and does not invent a state. Only an already stored FL, TX, NV, OH, MS, or VT value becomes a held membership. Any other state stays out of the six-state projection and does not block that projection. Outside the four-state held census.
-- 1ST WIN INSURANCE, LLC `83e94abe-2ce1-42b6-8455-ac88806ed514`: explicit hold, same rule. Outside the four-state held census.
+- BBS Insurance Inc `f6aaca46-793c-416c-a23e-bfd6a38213c9`: explicit hold. Data Pipeline resolved this id to Missouri only, license 8407824, agent. The census reports that fact and the stored `states_licensed` array. This candidate does not invent a membership or a promotion. Missouri stays out of the six-state projection and does not block that projection. Outside the four-state held census.
+- 1ST WIN INSURANCE, LLC `83e94abe-2ce1-42b6-8455-ac88806ed514`: explicit hold. Data Pipeline resolved this id to Washington only, license 1241805, Insurance Producer. Washington stays out of the six-state projection and does not block that projection. Outside the four-state held census.
 
 ### Writes the projection is expected to match
 
@@ -68,8 +68,22 @@ This candidate has not executed the projection. There is no measured live delta.
 | Title memberships | 4044 | `title` |
 | Excluded memberships | 44112 | `excluded` |
 | Held census, four states, excluding the two manual holds | 9 | `held` |
+| Florida title | 2639 | `FL` / `title` |
+| Florida excluded | 36768 | `FL` / `excluded` |
+| Florida held | 1 | `FL` / `held` |
+| Texas title | 830 | `TX` / `title` |
+| Texas excluded | 5435 | `TX` / `excluded` |
+| Texas held | 0 | `TX` / `held` |
+| Nevada title | 127 | `NV` / `title` |
+| Nevada excluded | 1377 | `NV` / `excluded` |
+| Nevada held | 1 | `NV` / `held` |
+| Ohio title | 448 | `OH` / `title` |
+| Ohio excluded | 532 | `OH` / `excluded` |
+| Ohio held | 7 | `OH` / `held` |
 
 held records: 9
+
+Unverified promoted providers are excluded from every cell above. Data Pipeline measured 629 such rows. The census reports them and does not add them to the approved cells.
 
 | Mississippi producer memberships | 815 | `MS` / `producer` |
 | Vermont producer memberships | 40 | `VT` / `producer` |
@@ -85,23 +99,27 @@ Texas title eligibility is Title Agency only. `Title Direct Operations` is exclu
 
 Preflight, then separately authorized DDL, then separately authorized indexes, then index verification, then bounded backfill, then count and performance verification, then an independently reviewed app switch behind the default-off feature flag, then post-release verification. The files are:
 
-1. `01-preflight.sql` — read only. Source linkage, state and class counts, membership counts and distinct provider counts.
-2. `02-ddl.sql` — `provider_discovery_membership`, bounded `lock_timeout`. RLS on. No anon policy. No GRANT.
+0. `00-production-census.sql` — read only, before any DDL. Approved cells and the unverified-promoted report.
+1. `02-ddl.sql` — `provider_discovery_membership` and `final_verified_at`, bounded `lock_timeout`. RLS on. No anon policy. No GRANT.
+2. `01-preflight.sql` — read only, after the classifier function exists.
 3. `03-indexes.sql` — `CREATE INDEX CONCURRENTLY` outside a transaction.
 4. `04-index-verify.sql` — validity check and invalid-index recovery. Drop an invalid index concurrently and recreate it. Do not `REINDEX` inside a transaction.
-5. `05-backfill.sql` — idempotent batches of 2000, `ON CONFLICT`, stop on SQLSTATE 57014.
-6. `06-verify-counts.sql` — gates for the membership numbers above. Manual holds are reported separately from the held census of 9.
-7. `07-rollback.sql` — bounded `lock_timeout`. Drops the new relation only after the flag is off and that build is deployed.
+5. `05-backfill.sql` — idempotent batches of 2000, verified providers only, `ON CONFLICT`, stop on SQLSTATE 57014. The cursor compares UUIDs. It does not use an aggregate maximum.
+6. `06-verify-counts.sql` — gates for every approved cell. Manual holds are reported separately from the held census of 9. This stamp is not activation.
+7. `08-access-policy.sql` — column `SELECT` only, after count verification. `09-access-rollback.sql` reverses it.
+8. `10-refresh.sql` — after access. A failed refresh raises and rolls back the source write. Moved, deleted, unverified, and authoritatively inactive rows cannot leave an agency membership.
+9. `11-final-verify.sql` — after refresh. Stamps `final_verified_at` only when every gate is empty. Run it with autocommit.
+10. `07-rollback.sql` — bounded `lock_timeout`. Drops the new relations only after the flag is off and that build is deployed.
 
 On SQLSTATE 57014, stop. Do not raise `statement_timeout`. On lock wait SQLSTATE 55P03, stop. Do not raise `lock_timeout`. Required privilege for DDL is the table owner or a role with `CREATE` on `public`. Backfill needs `INSERT` and `UPDATE` on the new table and `SELECT` on the promotion bridges. Expected lock on DDL is `ACCESS EXCLUSIVE` on the new table only. `providers` is not altered.
 
 ## Read-only preflight
 
-The review selects are also in `docs/proposals/INS-THUNDERSTORM-001A-READ-MODEL.sql`. The executable preflight is `supabase/drafts/ins-thunderstorm-001a-r4/01-preflight.sql`. They are selects. This candidate does not run them and does not load production credentials.
+The review selects are also in `docs/proposals/INS-THUNDERSTORM-001A-READ-MODEL.sql`. The executable preflight is `supabase/drafts/ins-thunderstorm-001a-r5/01-preflight.sql`. The read-only census before DDL is `supabase/drafts/ins-thunderstorm-001a-r5/00-production-census.sql`. They are selects. This candidate does not run them against production and does not load production credentials.
 
 ## What the app does before the projection is authorized
 
-`decideDiscovery` classifies authoritative source tokens. Florida person-grain producer TYCL such as `Health` is `unresolved`, indexable in memory, WebPage, and not InsuranceAgency. Known non-core classes, including managing general agent, reinsurance intermediary, limited lines, warranty, adjusting firms, and bail bond agency, are `excluded`. Empty tokens are `unresolved`. Unmapped text such as `NOT A REAL CLASS` and `CREDIT UNION CHARTER` stays held. In-memory `indexable: false` does not change profile robots while the flag is off or the projection is absent.
+`decideDiscovery` classifies authoritative source tokens. Florida person-grain producer TYCL such as `Health` is `unresolved`, indexable in memory, WebPage, and not InsuranceAgency. Known non-core classes, including managing general agent, reinsurance intermediary, limited lines, warranty, adjusting firms, and bail bond agency, are `excluded`. Empty Ohio license arrays are `held`. Empty tokens in the other approved states stay `unresolved`. Unmapped text such as `NOT A REAL CLASS`, `L129848`, and `CREDIT UNION CHARTER` stays held. A Nevada non-resident firm with no qualifying line stays held. Nevada limited-only firms, including Limited Portable Electronics, Limited Travel Baggage, Personal Property Storage, Limited Rental Car, Limited Credit, and Limited Crop, are `excluded`. In-memory `indexable: false` does not change profile robots while the flag is off or the projection is absent.
 
 `decideFromProvider` does not treat Florida public license text as the DFS class. Those profiles stay unresolved for presentation, with WebPage structured data. Ohio's generic `Agency` label and a Nevada firm with no product qualification must not noindex a profile while the projection is missing or the flag is off. A verified agency or title membership in one jurisdiction is not noindexed because another membership is producer, excluded, or held.
 

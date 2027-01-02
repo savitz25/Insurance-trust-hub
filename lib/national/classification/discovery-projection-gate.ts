@@ -31,11 +31,14 @@ export interface ProjectionStatusStamps {
   counts_verified_at?: string | null;
   access_granted_at?: string | null;
   refresh_installed_at?: string | null;
+  final_verified_at?: string | null;
 }
 
 /**
  * Backfill alone cannot authorize directory, count, or robots activation.
- * Verification, access, and refresh each have to stamp the status row.
+ * Verification, access, refresh, and a final reconciliation after refresh
+ * each have to stamp the status row. Counts verified before refresh do not
+ * authorize activation.
  */
 export function projectionStatusAuthorizesActivation(
   row: ProjectionStatusStamps | null | undefined
@@ -46,7 +49,8 @@ export function projectionStatusAuthorizesActivation(
       row.backfill_completed_at &&
       row.counts_verified_at &&
       row.access_granted_at &&
-      row.refresh_installed_at
+      row.refresh_installed_at &&
+      row.final_verified_at
   );
 }
 

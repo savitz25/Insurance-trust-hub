@@ -24,7 +24,7 @@ import { classifyFlDfsTycl } from '../fl-dfs-tycl';
  * This is not CLASSIFICATION_REGISTRY_VERSION.
  * Directory-result caching stays disabled. Do not copy B5 state-browse-cache.
  */
-export const DISCOVERY_POLICY_VERSION = 'ins-thunderstorm-001a-r5.2';
+export const DISCOVERY_POLICY_VERSION = 'ins-thunderstorm-001a-r6';
 
 /**
  * Approved membership population from the reviewed census.
@@ -40,6 +40,18 @@ export const APPROVED_DISCOVERY_MEMBERSHIP_COUNTS = {
   titleMemberships: 4044,
   excludedMemberships: 44112,
   heldCensus: 9,
+  floridaTitle: 2639,
+  floridaExcluded: 36768,
+  floridaHeld: 1,
+  texasTitle: 830,
+  texasExcluded: 5435,
+  texasHeld: 0,
+  nevadaTitle: 127,
+  nevadaExcluded: 1377,
+  nevadaHeld: 1,
+  ohioTitle: 448,
+  ohioExcluded: 532,
+  ohioHeld: 7,
   mississippiProducers: 815,
   vermontProducers: 40,
   producerMemberships: 855,
@@ -270,6 +282,12 @@ const NV_LIMITED = new Set([
   'BAGGAGE',
   'SELF-SERVICE STORAGE',
   'PET',
+  'LIMITED PORTABLE ELECTRONICS',
+  'LIMITED TRAVEL BAGGAGE',
+  'PERSONAL PROPERTY STORAGE',
+  'LIMITED RENTAL CAR',
+  'LIMITED CREDIT',
+  'LIMITED CROP',
 ]);
 
 const JURISDICTION_ALIASES: Record<string, string> = {
@@ -371,7 +389,8 @@ function collectPresented(values: Array<string | null | undefined> | null | unde
 function floridaKnownExcluded(token: string, norm: string): boolean {
   if (norm.includes('CREDIT UNION') || norm.includes('CHARTER')) return false;
   if (FL_EXCLUDED.has(norm) || (norm.includes('WARRANTY') && !norm.includes('TITLE'))) return true;
-  if (norm.includes('ADJUSTING FIRM')) return true;
+  if (norm.includes('ADJUSTING FIRM') || norm.includes('ADJUSTER')) return true;
+  if (norm.includes('LIMITED')) return true;
   const tycl = classifyFlDfsTycl(token);
   if (tycl.confidence === 'REVIEW_REQUIRED') return false;
   if (tycl.subtype === 'MGA') return true;
@@ -606,7 +625,10 @@ export function decideDiscovery(input: DiscoveryInput): DiscoveryDecision {
   const presented = collectPresented([...(input.licenseTypes ?? []), ...(input.qualifications ?? [])]);
   const evidence = classificationEvidenceFor(jurisdiction, presented);
   let discoveryClass = classifyTokens(input, jurisdiction, presented);
-  if (evidence !== 'class') discoveryClass = 'unresolved';
+  if (evidence !== 'class') {
+    // The seven approved Ohio holds are the rows whose license arrays are both empty.
+    discoveryClass = jurisdiction === 'OH' && presented.length === 0 ? 'held' : 'unresolved';
+  }
   const shown =
     evidence === 'class'
       ? presented.filter((token) => jurisdiction !== 'FL' || !isFlattenedFloridaAuthority(token))

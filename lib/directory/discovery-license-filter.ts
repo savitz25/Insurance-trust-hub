@@ -156,26 +156,51 @@ export function queryIsExactLicenseLookup(query: string): boolean {
 }
 
 /**
- * Exact name lookup. Quoted text, or an unquoted legal name with a stored
- * suffix, skips the agency membership filter so held, excluded, title, and
- * producer rows still resolve. Browse text keeps the discovery predicate.
+ * Exact name lookup. Only a quoted non-generic name skips the agency
+ * membership filter so held, excluded, title, and producer rows still
+ * resolve. Unquoted text stays an ordinary directory search.
+ */
+const GENERIC_DIRECTORY_TOKENS = new Set([
+  'a',
+  'an',
+  'the',
+  'and',
+  'insurance',
+  'title',
+  'company',
+  'companies',
+  'agency',
+  'agencies',
+  'agent',
+  'agents',
+  'firm',
+  'firms',
+]);
+
+/** Generic browse text such as "insurance company" is not an identity lookup. */
+export function isGenericDirectorySearch(query: string): boolean {
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .replace(/[.]/g, '')
+    .split(/\s+/)
+    .filter(Boolean);
+  return tokens.length > 0 && tokens.every((token) => GENERIC_DIRECTORY_TOKENS.has(token));
+}
+
+/**
+ * Quoted text is an exact identity lookup. Unquoted text, including a legal
+ * suffix such as "Smith Insurance LLC" or a generic phrase such as
+ * "insurance company", stays an ordinary directory search.
  */
 export function exactNameSearchText(query: string): string | null {
   const trimmed = query.trim();
   if (!trimmed || /[%_]/.test(trimmed)) return null;
   const quoted = /^"([^"]+)"$/.exec(trimmed);
-  if (quoted) {
-    const name = quoted[1].trim();
-    if (!name || /[%_]/.test(name)) return null;
-    return name;
-  }
-  if (
-    trimmed.length >= 4 &&
-    /\b(LLC|L\.L\.C\.|INC\.?|LTD\.?|LLP|LP|CORP\.?|COMPANY)\b/i.test(trimmed)
-  ) {
-    return trimmed;
-  }
-  return null;
+  if (!quoted) return null;
+  const name = quoted[1].trim();
+  if (!name || /[%_]/.test(name) || isGenericDirectorySearch(name)) return null;
+  return name;
 }
 
 export function publicAdjusterMatchOrClause(): string {

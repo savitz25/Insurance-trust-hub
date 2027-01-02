@@ -93,12 +93,16 @@ export async function getProviders(
     // applied here, before range(). Exact name and exact license do not
     // require an agency membership.
     const projectionReady = await discoveryMembershipDirectoryReady();
-    // NJ, NC, and MA are outside the projection. They keep the existing predicate.
-    const approvedState =
-      !stateCode ||
-      (APPROVED_MEMBERSHIP_JURISDICTIONS as readonly string[]).includes(stateCode);
+    // National browse and ZIP browse keep providers outside the six projected
+    // jurisdictions. An inner membership join would drop them. A state browse
+    // of FL, TX, NV, OH, MS, or VT still applies eligibility before range().
+    const stateScopedProjection = Boolean(
+      stateCode &&
+        !filters.zip &&
+        (APPROVED_MEMBERSHIP_JURISDICTIONS as readonly string[]).includes(stateCode),
+    );
     const membershipDiscovery =
-      approvedState &&
+      stateScopedProjection &&
       directoryUsesMembershipProjection({
         flagAuthorized: discoveryProjectionActive(),
         projectionReady,

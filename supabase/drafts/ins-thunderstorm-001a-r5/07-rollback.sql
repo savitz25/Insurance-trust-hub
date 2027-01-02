@@ -29,11 +29,13 @@ DROP TRIGGER IF EXISTS r5_refresh_ms_producer ON public.ms_producers;
 DROP TRIGGER IF EXISTS r5_refresh_ms_promotion ON public.ms_provider_promotions;
 DROP TRIGGER IF EXISTS r5_refresh_vt_producer ON public.vt_producers;
 DROP TRIGGER IF EXISTS r5_refresh_vt_promotion ON public.vt_provider_promotions;
+DROP TRIGGER IF EXISTS r5_refresh_provider_verified ON public.providers;
 
 DROP TABLE IF EXISTS public.provider_discovery_projection_status;
 DROP TABLE IF EXISTS public.provider_discovery_backfill_cursor;
 DROP TABLE IF EXISTS public.provider_discovery_membership;
 
+DROP FUNCTION IF EXISTS public.r5_refresh_provider_verified();
 DROP FUNCTION IF EXISTS public.r5_retire_provider_membership(uuid, text);
 DROP FUNCTION IF EXISTS public.r5_refresh_source_row();
 DROP FUNCTION IF EXISTS public.r5_refresh_provider_membership(uuid, text);

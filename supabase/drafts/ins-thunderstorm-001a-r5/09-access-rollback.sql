@@ -14,7 +14,17 @@ SET statement_timeout = '15s';
 DROP POLICY IF EXISTS provider_discovery_membership_read ON public.provider_discovery_membership;
 DROP POLICY IF EXISTS provider_discovery_projection_status_read ON public.provider_discovery_projection_status;
 
-REVOKE SELECT ON TABLE public.provider_discovery_membership FROM anon;
-REVOKE SELECT ON TABLE public.provider_discovery_membership FROM authenticated;
-REVOKE SELECT ON TABLE public.provider_discovery_projection_status FROM anon;
-REVOKE SELECT ON TABLE public.provider_discovery_projection_status FROM authenticated;
+-- A second run after 07-rollback.sql has dropped the tables is a no-op.
+-- The intended order still revokes while the tables exist.
+DO $access_rollback$
+BEGIN
+  IF to_regclass('public.provider_discovery_membership') IS NOT NULL THEN
+    EXECUTE 'REVOKE SELECT ON TABLE public.provider_discovery_membership FROM anon';
+    EXECUTE 'REVOKE SELECT ON TABLE public.provider_discovery_membership FROM authenticated';
+  END IF;
+  IF to_regclass('public.provider_discovery_projection_status') IS NOT NULL THEN
+    EXECUTE 'REVOKE SELECT ON TABLE public.provider_discovery_projection_status FROM anon';
+    EXECUTE 'REVOKE SELECT ON TABLE public.provider_discovery_projection_status FROM authenticated';
+  END IF;
+END
+$access_rollback$;

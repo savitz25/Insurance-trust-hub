@@ -10,11 +10,13 @@
  *
  * BBS Insurance Inc f6aaca46-793c-416c-a23e-bfd6a38213c9 and
  * 1ST WIN INSURANCE, LLC 83e94abe-2ce1-42b6-8455-ac88806ed514 are explicit
- * holds. No source file in this candidate stores their states_licensed.
- * Do not invent a state, a license number, or a source row. Hold only
- * memberships already present inside FL, TX, NV, OH, MS, and VT. An empty
- * list stays empty. A state outside those six is not added to the projection
- * and does not block the six-state status row. The profile hold is separate.
+ * holds outside the six-state census. Data Pipeline resolved BBS to Missouri
+ * only, license 8407824, agent, and 1ST WIN to Washington only, license
+ * 1241805, Insurance Producer. Those facts are recorded below. This module
+ * does not invent a membership, a promotion, or a source row for them.
+ * Hold only memberships already present inside FL, TX, NV, OH, MS, and VT.
+ * An empty list stays empty. Missouri and Washington are not added to the
+ * membership check and do not block the six-state status row.
  */
 
 import type { ClassificationEvidence, DiscoveryClass } from './discovery-policy';
@@ -22,6 +24,20 @@ import type { ClassificationEvidence, DiscoveryClass } from './discovery-policy'
 export const OPERO_MENLO_PROVIDER_ID = 'c5f1e44f-8f30-4104-a49b-7ca721ad75ad';
 export const BBS_INSURANCE_PROVIDER_ID = 'f6aaca46-793c-416c-a23e-bfd6a38213c9';
 export const FIRST_WIN_INSURANCE_PROVIDER_ID = '83e94abe-2ce1-42b6-8455-ac88806ed514';
+
+/** Data Pipeline fact. Not a membership jurisdiction and not a source row. */
+export const BBS_APPROVED_OUT_OF_SCOPE = {
+  jurisdiction: 'MO',
+  licenseNumber: '8407824',
+  role: 'agent',
+} as const;
+
+/** Data Pipeline fact. Not a membership jurisdiction and not a source row. */
+export const FIRST_WIN_APPROVED_OUT_OF_SCOPE = {
+  jurisdiction: 'WA',
+  licenseNumber: '1241805',
+  role: 'Insurance Producer',
+} as const;
 
 /** Synthetic Menlo page fixture. Not the approved Opero exception. */
 export const MENLO_TEST_PROVIDER_ID = 'c5f1e44f-0000-4000-8000-000000000006';

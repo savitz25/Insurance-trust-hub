@@ -56,7 +56,7 @@ export async function discoveryMembershipDirectoryReady(): Promise<boolean> {
       const { data, error } = await supabase
         .from('provider_discovery_projection_status')
         .select(
-          'policy_version, backfill_completed_at, counts_verified_at, access_granted_at, refresh_installed_at'
+          'policy_version, backfill_completed_at, counts_verified_at, access_granted_at, refresh_installed_at, final_verified_at'
         )
         .eq('id', 1)
         .maybeSingle();

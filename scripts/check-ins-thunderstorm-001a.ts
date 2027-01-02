@@ -39,7 +39,9 @@ import {
   planMembershipRefresh,
 } from '../lib/national/classification/discovery-refresh';
 import {
+  BBS_APPROVED_OUT_OF_SCOPE,
   BBS_INSURANCE_PROVIDER_ID,
+  FIRST_WIN_APPROVED_OUT_OF_SCOPE,
   FIRST_WIN_INSURANCE_PROVIDER_ID,
   MENLO_TEST_PROVIDER_ID,
   OPERO_MENLO_PROVIDER_ID,
@@ -52,6 +54,7 @@ import {
   exactLicenseSearchOrClause,
   exactNameSearchText,
   expressibleGeneralAgencyOrClause,
+  isGenericDirectorySearch,
 } from '../lib/directory/discovery-license-filter';
 import { licenseVerifiedPhrase } from '../lib/insurance/verification-levels';
 import { sourceLicenseEntries } from '../lib/national/classification/promotion-guard';
@@ -810,7 +813,7 @@ check('read-model proposal is unexecuted and does not widen title eligibility', 
 });
 
 check('flag off cannot deindex a profile from an in-memory decision', () => {
-  assert.equal(DISCOVERY_POLICY_VERSION, 'ins-thunderstorm-001a-r5.2');
+  assert.equal(DISCOVERY_POLICY_VERSION, 'ins-thunderstorm-001a-r6');
   assert.equal(browseDiscoveryClass('MS'), 'producer');
   assert.equal(browseDiscoveryClass('VT'), 'producer');
   assert.equal(browseDiscoveryClass('FL'), 'agency');
@@ -823,8 +826,20 @@ check('flag off cannot deindex a profile from an in-memory decision', () => {
       counts_verified_at: '2027-01-02T00:00:00Z',
       access_granted_at: '2027-01-02T00:00:00Z',
       refresh_installed_at: '2027-01-02T00:00:00Z',
+      final_verified_at: '2027-01-02T00:00:00Z',
     }),
     true
+  );
+  assert.equal(
+    projectionStatusAuthorizesActivation({
+      policy_version: DISCOVERY_POLICY_VERSION,
+      backfill_completed_at: '2027-01-02T00:00:00Z',
+      counts_verified_at: '2027-01-02T00:00:00Z',
+      access_granted_at: '2027-01-02T00:00:00Z',
+      refresh_installed_at: '2027-01-02T00:00:00Z',
+      final_verified_at: null,
+    }),
+    false
   );
   assert.equal(
     projectionStatusAuthorizesActivation({
@@ -849,6 +864,24 @@ check('flag off cannot deindex a profile from an in-memory decision', () => {
   assert.equal(counts.mississippiProducers + counts.vermontProducers, counts.producerMemberships);
   assert.equal(counts.producerMemberships, 855);
   assert.equal(counts.heldCensus, 9);
+  assert.equal(
+    counts.floridaTitle + counts.texasTitle + counts.nevadaTitle + counts.ohioTitle,
+    counts.titleMemberships
+  );
+  assert.equal(
+    counts.floridaExcluded + counts.texasExcluded + counts.nevadaExcluded + counts.ohioExcluded,
+    counts.excludedMemberships
+  );
+  assert.equal(
+    counts.floridaHeld + counts.texasHeld + counts.nevadaHeld + counts.ohioHeld,
+    counts.heldCensus
+  );
+  assert.equal(BBS_APPROVED_OUT_OF_SCOPE.jurisdiction, 'MO');
+  assert.equal(BBS_APPROVED_OUT_OF_SCOPE.licenseNumber, '8407824');
+  assert.equal(BBS_APPROVED_OUT_OF_SCOPE.role, 'agent');
+  assert.equal(FIRST_WIN_APPROVED_OUT_OF_SCOPE.jurisdiction, 'WA');
+  assert.equal(FIRST_WIN_APPROVED_OUT_OF_SCOPE.licenseNumber, '1241805');
+  assert.equal(FIRST_WIN_APPROVED_OUT_OF_SCOPE.role, 'Insurance Producer');
   assert.equal(discoveryProjectionActive({}), false);
   assert.equal(
     discoveryProjectionActive({ INS_THUNDERSTORM_001A_DISCOVERY_PROJECTION: 'true' }),
@@ -933,7 +966,12 @@ check('flag off cannot deindex a profile from an in-memory decision', () => {
     false
   );
   assert.equal(exactNameSearchText('"Held Record LLC"'), 'Held Record LLC');
-  assert.equal(exactNameSearchText('1ST WIN INSURANCE, LLC'), '1ST WIN INSURANCE, LLC');
+  assert.equal(exactNameSearchText('1ST WIN INSURANCE, LLC'), null);
+  assert.equal(exactNameSearchText('Smith Insurance LLC'), null);
+  assert.equal(exactNameSearchText('insurance company'), null);
+  assert.equal(exactNameSearchText('"insurance company"'), null);
+  assert.equal(exactNameSearchText('"title company"'), null);
+  assert.equal(isGenericDirectorySearch('insurance company'), true);
   assert.equal(exactNameSearchText('miami'), null);
   assert.equal(
     decision({ jurisdiction: 'NV', licenseTypes: ['Resident Insurance Consultant'] }).discoveryClass,
@@ -949,7 +987,25 @@ check('flag off cannot deindex a profile from an in-memory decision', () => {
     'excluded'
   );
   assert.equal(decision({ jurisdiction: 'TX', licenseTypes: [] }).discoveryClass, 'unresolved');
-  assert.equal(decision({ jurisdiction: 'OH', licenseTypes: [] }).discoveryClass, 'unresolved');
+  const ohioEmpty = decision({ jurisdiction: 'OH', licenseTypes: [] });
+  assert.equal(ohioEmpty.discoveryClass, 'held');
+  assert.equal(ohioEmpty.classificationEvidence, 'absent');
+  assert.equal(decision({ jurisdiction: 'FL', licenseTypes: ['L129848'] }).discoveryClass, 'held');
+  assert.equal(decision({ jurisdiction: 'FL', licenseTypes: ['Adjuster'] }).discoveryClass, 'excluded');
+  assert.equal(decision({ jurisdiction: 'FL', licenseTypes: ['LIMITED LINES'] }).discoveryClass, 'excluded');
+  assert.equal(
+    decision({ jurisdiction: 'FL', licenseTypes: ['NONRESIDENT HEALTH'] }).discoveryClass,
+    'unresolved'
+  );
+  assert.equal(
+    decision({
+      jurisdiction: 'NV',
+      licenseTypes: ['Non-Resident Producer Firm'],
+      qualifications: ['Non-Resident Producer Firm', 'Limited Portable Electronics'],
+      residency: 'non_resident',
+    }).discoveryClass,
+    'excluded'
+  );
   assert.equal(decision({ jurisdiction: 'FL', licenseTypes: ['LEGAL EXPENSE'] }).discoveryClass, 'excluded');
   assert.equal(
     decision({ jurisdiction: 'FL', licenseTypes: ['INDEPENDENT ADJUSTER'] }).discoveryClass,
@@ -1013,7 +1069,37 @@ check('flag off cannot deindex a profile from an in-memory decision', () => {
       promoted.action === 'upsert' ? promoted.membership : null,
       null
     ).action,
-    'keep'
+    'retire'
+  );
+  assert.equal(
+    planMembershipRefresh(promoted.action === 'upsert' ? promoted.membership : null, {
+      jurisdiction: 'TX',
+      licenseTypes: ['General Lines Agency'],
+      sourceTable: 'tdi_producers',
+      sourceRecordId: 'row-1',
+      verified: false,
+    }).reason,
+    'unverified'
+  );
+  assert.equal(
+    planMembershipRefresh(promoted.action === 'upsert' ? promoted.membership : null, {
+      jurisdiction: 'TX',
+      licenseTypes: ['General Lines Agency'],
+      sourceTable: 'tdi_producers',
+      sourceRecordId: 'row-1',
+      licenseStatus: 'expired',
+    }).reason,
+    'authoritative_inactive'
+  );
+  assert.equal(
+    planMembershipRefresh(promoted.action === 'upsert' ? promoted.membership : null, {
+      jurisdiction: 'FL',
+      licenseTypes: ['AGENCY LICENSE'],
+      sourceTable: 'dfs_producers',
+      sourceRecordId: 'row-fl',
+      licenseStatus: 'unknown',
+    }).action,
+    'upsert'
   );
   assert.equal(
     planMembershipRefresh(
@@ -1078,6 +1164,7 @@ check('flag off cannot deindex a profile from an in-memory decision', () => {
   assert.equal(queries.includes('unstable_cache'), false);
   assert.match(queries, /provider_discovery_membership!inner/);
   assert.match(queries, /browseDiscoveryClass/);
+  assert.match(queries, /!filters\.zip/);
   const hubs = readFileSync(resolve(process.cwd(), 'lib/dfs/providers-by-county.ts'), 'utf8');
   assert.match(hubs, /browseDiscoveryClass/);
   const countsCode = readFileSync(resolve(process.cwd(), 'lib/dfs/provider-head-count.ts'), 'utf8');
@@ -1089,6 +1176,7 @@ check('flag off cannot deindex a profile from an in-memory decision', () => {
   assert.match(reader, /counts_verified_at/);
   assert.match(reader, /access_granted_at/);
   assert.match(reader, /refresh_installed_at/);
+  assert.match(reader, /final_verified_at/);
   assert.match(reader, /isProviderGrainHold/);
   const operated = applyApprovedManualMemberships(OPERO_MENLO_PROVIDER_ID, [
     {
@@ -1133,7 +1221,8 @@ check('draft SQL stays unexecuted and keeps the robots rollback compatible', () 
   const accessRollback = readFileSync(resolve(draftDir, '09-access-rollback.sql'), 'utf8');
   const refresh = readFileSync(resolve(draftDir, '10-refresh.sql'), 'utf8');
   const census = readFileSync(resolve(draftDir, '00-production-census.sql'), 'utf8');
-  for (const file of [census, preflight, ddl, indexes, verify, backfill, counts, rollback, access, accessRollback, refresh]) {
+  const finalVerify = readFileSync(resolve(draftDir, '11-final-verify.sql'), 'utf8');
+  for (const file of [census, preflight, ddl, indexes, verify, backfill, counts, rollback, access, accessRollback, refresh, finalVerify]) {
     assert.match(file, /NOT APPLIED/);
     assert.match(file, /NOT AUTHORIZED/);
   }
@@ -1160,12 +1249,19 @@ check('draft SQL stays unexecuted and keeps the robots rollback compatible', () 
   assert.match(census, /states_licensed/);
   assert.match(census, /58638/);
   assert.match(census, /815/);
+  assert.match(census, /LIMITED PORTABLE ELECTRONICS/);
+  assert.match(census, /LIMITED CROP/);
+  assert.match(census, /2639/);
+  assert.match(census, /36768/);
+  assert.match(census, /unverified_promoted/);
   assert.match(ddl, /counts_verified_at/);
   assert.match(ddl, /access_granted_at/);
   assert.match(ddl, /refresh_installed_at/);
+  assert.match(ddl, /final_verified_at/);
   assert.match(counts, /FULL OUTER JOIN/);
   assert.match(counts, /counts_verified_at/);
   assert.equal(backfill.toLowerCase().includes('counts_verified_at'), false);
+  assert.equal(/\bmax\s*\(/i.test(backfill), false);
   assert.match(access, /access_granted_at = now\(\)/);
   assert.match(refresh, /refresh_installed_at = now\(\)/);
   assert.match(preflight, /58638/);
@@ -1210,6 +1306,16 @@ check('draft SQL stays unexecuted and keeps the robots rollback compatible', () 
   assert.match(refresh, /kept_existing/);
   assert.match(refresh, /kept_manual/);
   assert.match(refresh, /manual_exception/);
+  assert.match(refresh, /retired/);
+  assert.match(refresh, /license_status/);
+  assert.match(refresh, /r5_refresh_provider_verified/);
+  assert.equal(/EXCEPTION WHEN OTHERS/i.test(refresh), false);
+  assert.match(finalVerify, /final_verified_at/);
+  assert.match(finalVerify, /refresh_installed_at IS NOT NULL/);
+  assert.match(counts, /2639/);
+  assert.match(counts, /36768/);
+  assert.match(preflight, /2639/);
+  assert.match(preflight, /36768/);
   const browse = readFileSync(resolve(process.cwd(), 'lib/directory/state-browse-cache.ts'), 'utf8');
   assert.match(browse, /STATE_DIRECTORY_CACHE_RELEASED = false/);
   assert.match(browse, /discoveryPolicyCacheSegment\(\)/);
@@ -1224,6 +1330,8 @@ check('draft SQL stays unexecuted and keeps the robots rollback compatible', () 
   assert.match(counts, /855/);
   assert.match(rollback, /lock_timeout/);
   assert.match(rollback, /DROP TABLE IF EXISTS public.provider_discovery_membership/);
+  assert.match(rollback, /DROP TRIGGER IF EXISTS r5_refresh_provider_verified ON public.providers/);
+  assert.match(rollback, /DROP FUNCTION IF EXISTS public.r5_refresh_provider_verified\(\)/);
   assert.equal(rollback.toLowerCase().includes('license_info'), false);
   assert.equal(rollback.toLowerCase().includes('update public.providers'), false);
 });

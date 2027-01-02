@@ -1,8 +1,10 @@
 /**
  * Refresh one provider-jurisdiction membership after a promotion, a renewal,
- * or a changed license class. A missing source or a failed refresh keeps the
- * stored row. Manual exceptions are not overwritten. This module does not
- * delete memberships and does not change profile robots by itself.
+ * a verified-state change, or an authoritative license-status change.
+ * A missing source, an explicit unverified provider, or an authoritative
+ * inactive license retires the stored non-manual row. Manual exceptions are
+ * not overwritten. This module does not change profile robots by itself.
+ * Florida `unknown`, blank, and `active` are not treated as expired.
  */
 import {
   DISCOVERY_POLICY_VERSION,
@@ -61,6 +63,10 @@ export interface RefreshSource {
   licenseNumbers?: Array<string | null | undefined> | null;
   sourceTable: string;
   sourceRecordId: string;
+  /** Undefined is not unverified. Only an explicit false retires the row. */
+  verified?: boolean;
+  /** Authoritative status text. Dates are not expiration evidence. */
+  licenseStatus?: string | null;
 }
 
 export interface StoredDiscoveryMembership {
@@ -74,8 +80,20 @@ export interface StoredDiscoveryMembership {
 }
 
 export type MembershipRefreshPlan =
-  | { action: 'keep'; reason: 'manual_exception' | 'unchanged' | 'source_unavailable' }
+  | { action: 'keep'; reason: 'manual_exception' | 'unchanged' }
+  | {
+      action: 'retire';
+      reason: 'source_unavailable' | 'unverified' | 'authoritative_inactive';
+    }
   | { action: 'upsert'; membership: StoredDiscoveryMembership };
+
+const AUTHORITATIVE_INACTIVE = /inactive|expired|revoked|suspended|lapsed/i;
+
+/** True only for an explicit inactive, expired, revoked, suspended, or lapsed status. */
+export function authoritativeLicenseInactive(status: string | null | undefined): boolean {
+  if (!status || !status.trim()) return false;
+  return AUTHORITATIVE_INACTIVE.test(status);
+}
 
 /** Every stored number, exact key only. No fixed slot and no punctuation strip. */
 export function foldStoredLicenseNumbers(
@@ -100,7 +118,11 @@ export function planMembershipRefresh(
   if (existing?.sourceTable === 'manual_exception') {
     return { action: 'keep', reason: 'manual_exception' };
   }
-  if (!source) return { action: 'keep', reason: 'source_unavailable' };
+  if (!source) return { action: 'retire', reason: 'source_unavailable' };
+  if (source.verified === false) return { action: 'retire', reason: 'unverified' };
+  if (authoritativeLicenseInactive(source.licenseStatus)) {
+    return { action: 'retire', reason: 'authoritative_inactive' };
+  }
   const licenseTypes = [...(source.licenseTypes ?? [])];
   const hasLicenseType = licenseTypes.some((token) => Boolean(token && String(token).trim()));
   if (!hasLicenseType && source.firmLicenseType) licenseTypes.push(source.firmLicenseType);

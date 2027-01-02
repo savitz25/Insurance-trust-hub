@@ -235,6 +235,7 @@ export type Database = {
           counts_verified_at: string | null;
           access_granted_at: string | null;
           refresh_installed_at: string | null;
+          final_verified_at: string | null;
         };
         Insert: {
           id: number;
@@ -243,6 +244,7 @@ export type Database = {
           counts_verified_at?: string | null;
           access_granted_at?: string | null;
           refresh_installed_at?: string | null;
+          final_verified_at?: string | null;
         };
         Update: {
           id?: number;
@@ -251,6 +253,7 @@ export type Database = {
           counts_verified_at?: string | null;
           access_granted_at?: string | null;
           refresh_installed_at?: string | null;
+          final_verified_at?: string | null;
         };
         Relationships: [];
       };
