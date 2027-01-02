@@ -51,7 +51,7 @@ if (!/isNvLaunchHub|getNvHubInventory/.test(hub)) {
 }
 
 const dir = read('app/directory/page.tsx');
-if (!/nvTotal > 0/.test(dir) || !/state=NV&verified=true/.test(dir)) {
+if (!/shouldShowDirectoryCountEntry\(nvCount\)/.test(dir) || !/state=NV&verified=true/.test(dir)) {
   errors.push('directory must gate NV chip on live verified count');
 }
 
