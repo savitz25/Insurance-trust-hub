@@ -84,8 +84,8 @@ const PROFILES: Record<string, RegulatorProfile> = {
     lookupLinkLabel: 'Vermont DFR / SBS licensee search',
     loaSource: 'Vermont DFR license class / lines of authority',
     inventoryNote:
-      ' Agencies/firms only — individuals from the quarterly list are not promoted. Out-of-state headquarters are not shown on local Vermont hubs.',
-    profileKicker: 'Vermont agency research profile',
+      ' Insurance producer entities only — not qualified general agencies. Individuals from the quarterly list are not promoted. Out-of-state headquarters are not shown on local Vermont hubs.',
+    profileKicker: 'Vermont producer entity research profile',
     allowsLeadForm: false,
   },
   NC: {
@@ -131,8 +131,8 @@ const PROFILES: Record<string, RegulatorProfile> = {
     lookupLinkLabel: 'Mississippi MID licensee search',
     loaSource: 'Mississippi MID Insurance Producer Entity license',
     inventoryNote:
-      ' Insurance Producer Entity / business agencies only in this inventory. Out-of-state headquarters are not shown on local Mississippi hubs. Lines of authority are not listed on the MID entity export.',
-    profileKicker: 'Mississippi agency research profile',
+      ' Insurance producer entities only — not qualified general agencies. Out-of-state headquarters are not shown on local Mississippi hubs. Lines of authority are not listed on the MID entity export.',
+    profileKicker: 'Mississippi producer entity research profile',
     allowsLeadForm: false,
   },
   ID: {
@@ -226,11 +226,11 @@ export function getDirectoryStateIntro(state?: string | null): string {
     case 'NV':
       return 'Nevada Division of Insurance (NV DOI)–verified firm research listings. Agency/producer firms with a Nevada address. Empty markets stay empty. Always re-check licenses on official NV DOI / SBS tools.';
     case 'VT':
-      return 'Vermont Department of Financial Regulation (VT DFR)–verified agency research listings. Firms only — not a bulk individual producer list. Empty markets stay empty. Always re-check licenses on official VT DFR / SBS tools.';
+      return 'Vermont Department of Financial Regulation (VT DFR)–verified insurance producer entity listings. These are producer entities, not qualified general agencies, and not a bulk individual producer list. Empty markets stay empty. Always re-check licenses on official VT DFR / SBS tools.';
     case 'MA':
       return 'Massachusetts Division of Insurance (MA DOI)–verified agency research listings. Agencies and business entities only — not licensed companies or carriers. Empty markets stay empty. Always re-check licenses on official MA DOI / SBS tools.';
     case 'MS':
-      return 'Mississippi Insurance Department (MID)–verified agency research listings. Insurance Producer Entity / business agencies only. Empty markets stay empty. Always re-check licenses on official MID tools.';
+      return 'Mississippi Insurance Department (MID)–verified insurance producer entity listings. These are producer entities, not qualified general agencies. Empty markets stay empty. Always re-check licenses on official MID tools.';
     case 'NC':
       return 'North Carolina Department of Insurance (NC DOI)–verified agency research listings. Agency/business entities only. Empty markets stay empty. Always re-check licenses on official NC DOI / SBS tools.';
     case 'NJ':

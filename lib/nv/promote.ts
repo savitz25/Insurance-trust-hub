@@ -30,6 +30,12 @@ import {
 } from '@/lib/nv/qualifications';
 import { cityDisplay, slugifyNvProducer } from '@/lib/nv/normalize';
 import type { LoaCapability } from '@/lib/dfs/loa';
+import {
+  decideDiscovery,
+  discoverySafeCategories,
+  discoverySafeSpecialties,
+} from '@/lib/national/classification/discovery-policy';
+import { sourceLicenseEntries } from '@/lib/national/classification/promotion-guard';
 
 export type NvProducerRow = {
   id: string;
@@ -171,15 +177,30 @@ export function evaluateNvPromotionEligibility(
     return { ok: false, reason: `trust_state_${state}` };
   }
 
-  const caps: LoaCapability[] = classifyNvStrings(types);
-  const categories = nvCapabilitiesToInsuranceTypes(caps);
-  const specialties = nvCapabilitiesToSpecialties(caps);
   const name = producer.display_name || producer.legal_name;
   const city = cityDisplay(producer.city) || producer.city || '';
   const hqState = (producer.hq_state || '').toUpperCase().slice(0, 2);
   const residency =
     producer.residency ||
     inferNvResidency(producer.firm_license_type || types.join(' '), hqState);
+  const caps: LoaCapability[] = classifyNvStrings(types);
+  const discovery = decideDiscovery({
+    jurisdiction: 'NV',
+    licenseTypes: types,
+    qualifications: producer.qualifications,
+    residency: residency === 'non_resident' ? 'non_resident' : residency === 'resident' ? 'resident' : null,
+  });
+  const explicitQualifications = producer.qualifications ?? [];
+  const categories = discoverySafeCategories(
+    discovery,
+    nvCapabilitiesToInsuranceTypes(caps),
+    explicitQualifications
+  );
+  const specialties = discoverySafeSpecialties(
+    discovery,
+    nvCapabilitiesToSpecialties(caps),
+    explicitQualifications
+  );
   const homeState =
     producer.home_address_state ||
     (hqState && hqState !== 'NV' ? hqState : null);
@@ -187,7 +208,11 @@ export function evaluateNvPromotionEligibility(
   const addressState = hqState || 'NV';
 
   const short = [
-    residency === 'non_resident' ? 'NV-licensed (non-resident)' : 'Nevada DOI–licensed firm',
+    !discovery.generalAgencyDiscovery
+      ? 'Nevada license on record'
+      : residency === 'non_resident'
+        ? 'NV-licensed (non-resident)'
+        : 'Nevada DOI–licensed firm',
     city ? `office in ${city}` : null,
     homeState && homeState !== 'NV' ? `(home office ${homeState})` : null,
     county ? `(${county})` : null,
@@ -214,20 +239,16 @@ export function evaluateNvPromotionEligibility(
     .join(' ');
 
   const license_info: LicenseInfo = {
-    licenses: [
-      {
-        state: 'NV',
-        license_number: producer.license_number,
-        type: types[0] || 'Firm',
-        verification_url: NV_DOI_LOOKUP_URL,
-        source: NV_DOI_REGULATOR,
-        checkedAt,
-        method: 'automated',
-        notes: `Imported from ${NV_DOI_HOME_URL}; firm type ${types.join('; ')}; residency=${residency}; home_address_state=${homeState ?? 'n/a'}; identity match accepted for promotion. NV license only — home state is not a second verified jurisdiction.`,
-        status: 'verified',
-        identityMatchAccepted: true,
-      },
-    ],
+    licenses: sourceLicenseEntries({
+      state: 'NV',
+      licenseNumber: producer.license_number,
+      licenseTypes: types,
+      evidenceTypes: producer.qualifications ?? [],
+      verificationUrl: NV_DOI_LOOKUP_URL,
+      source: NV_DOI_REGULATOR,
+      checkedAt,
+      notes: `Imported from ${NV_DOI_HOME_URL}; firm type ${types.join('; ')}; residency=${residency}; home_address_state=${homeState ?? 'n/a'}; identity match accepted for promotion. NV license only — home state is not a second verified jurisdiction.`,
+    }),
     audit: [
       {
         at: checkedAt,

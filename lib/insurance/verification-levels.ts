@@ -106,7 +106,7 @@ export function resolveInsuranceVerification(params: {
     ].filter(Boolean);
     return {
       level: 'license_rechecked',
-      badgeLabel: 'State license verified',
+      badgeLabel: 'License on record',
       badgeVariant: 'verified',
       summary: parts.join(' · '),
       licenseNumber,
@@ -198,7 +198,7 @@ export function resolveInsuranceVerification(params: {
 
 /** Prefer precise language — never “NAIC Verified / DOI Verified” without a number. */
 export function licenseVerifiedPhrase(level: InsuranceVerificationLevel): string {
-  if (level === 'license_rechecked') return 'State license verified';
+  if (level === 'license_rechecked') return 'License on record';
   if (level === 'license_located') return 'License number on file';
   return 'License number pending';
 }

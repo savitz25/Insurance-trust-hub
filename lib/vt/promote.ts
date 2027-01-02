@@ -27,6 +27,12 @@ import {
 } from '@/lib/vt/qualifications';
 import { cityDisplay, slugifyVtProducer } from '@/lib/vt/normalize';
 import type { LoaCapability } from '@/lib/dfs/loa';
+import {
+  decideDiscovery,
+  discoverySafeCategories,
+  discoverySafeSpecialties,
+} from '@/lib/national/classification/discovery-policy';
+import { sourceLicenseEntries } from '@/lib/national/classification/promotion-guard';
 
 export type VtProducerRow = {
   id: string;
@@ -166,8 +172,22 @@ export function evaluateVtPromotionEligibility(
     ...types,
     ...(producer.qualifications ?? []),
   ]);
-  const categories = vtCapabilitiesToInsuranceTypes(caps);
-  const specialties = vtCapabilitiesToSpecialties(caps);
+  const discovery = decideDiscovery({
+    jurisdiction: 'VT',
+    licenseTypes: types,
+    qualifications: producer.qualifications,
+  });
+  const explicitQualifications = producer.qualifications ?? [];
+  const categories = discoverySafeCategories(
+    discovery,
+    vtCapabilitiesToInsuranceTypes(caps),
+    explicitQualifications
+  );
+  const specialties = discoverySafeSpecialties(
+    discovery,
+    vtCapabilitiesToSpecialties(caps),
+    explicitQualifications
+  );
   const name = producer.display_name || producer.legal_name;
   const city = cityDisplay(producer.city) || producer.city || '';
   const county = producer.county && producer.county !== 'United States'
@@ -175,7 +195,9 @@ export function evaluateVtPromotionEligibility(
     : market.primaryCounty;
 
   const short = [
-    `Vermont DFR–licensed agency`,
+    discovery.generalAgencyDiscovery
+      ? 'Vermont DFR–licensed agency'
+      : 'Vermont producer license on record',
     city ? `in ${city}` : null,
     '— verified research listing. Re-check license status on official VT DFR / SBS tools.',
   ]
@@ -198,20 +220,15 @@ export function evaluateVtPromotionEligibility(
     .join(' ');
 
   const license_info: LicenseInfo = {
-    licenses: [
-      {
-        state: 'VT',
-        license_number: producer.license_number,
-        type: types[0] || 'Insurance Producer',
-        verification_url: VT_DFR_LOOKUP_URL,
-        source: VT_DFR_REGULATOR,
-        checkedAt,
-        method: 'automated',
-        notes: `Imported from ${VT_DFR_HOME_URL}; NPN ${producer.npn ?? 'n/a'}; identity match accepted for promotion.`,
-        status: 'verified',
-        identityMatchAccepted: true,
-      },
-    ],
+    licenses: sourceLicenseEntries({
+      state: 'VT',
+      licenseNumber: producer.license_number,
+      licenseTypes: types,
+      verificationUrl: VT_DFR_LOOKUP_URL,
+      source: VT_DFR_REGULATOR,
+      checkedAt,
+      notes: `Imported from ${VT_DFR_HOME_URL}; NPN ${producer.npn ?? 'n/a'}; identity match accepted for promotion.`,
+    }),
     audit: [
       {
         at: checkedAt,

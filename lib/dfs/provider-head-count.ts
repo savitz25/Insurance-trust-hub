@@ -16,6 +16,12 @@ import {
 } from './provider-count-filter';
 import { captureProviderStatementTimeout } from '@/lib/observability/sentry';
 import { headCountTimeoutError, PROVIDERS_STATEMENT_ROUTE } from '@/lib/observability/sentry-policy';
+import { DISCOVERY_POLICY_VERSION } from '@/lib/national/classification/discovery-policy';
+import {
+  APPROVED_MEMBERSHIP_JURISDICTIONS,
+  browseDiscoveryClass,
+} from '@/lib/national/classification/discovery-projection-gate';
+import { discoveryMembershipDirectoryReady } from '@/lib/national/classification/discovery-projection-read';
 
 const COUNT_TTL_MS = COUNT_FRESH_MS;
 
@@ -43,7 +49,7 @@ function openCountClient(): { client: NonNullable<ReturnType<typeof createPublic
 
 type CachedCount = { value: number; asOf: number };
 
-async function queryStructuredCount(
+async function queryLegacyStructuredCount(
   state: string,
   field: ProviderCountField,
   idsCsv: string
@@ -61,7 +67,46 @@ async function queryStructuredCount(
   return { value: count, asOf: Date.now() };
 }
 
-async function queryStateCount(state: string): Promise<CachedCount> {
+async function queryMembershipStructuredCount(
+  state: string,
+  field: ProviderCountField,
+  idsCsv: string
+): Promise<CachedCount> {
+  if (!isSupabaseConfigured()) throw new Error('provider count client unavailable');
+  const opened = openCountClient();
+  if (!opened) throw new Error('provider count client unavailable');
+  const { count, error } = await opened.client
+    .from('providers')
+    .select('id, provider_discovery_membership!inner(discovery_class)', { count: 'exact', head: true })
+    .eq('verified', true)
+    .contains('states_licensed', [state])
+    .eq('provider_discovery_membership.jurisdiction', state)
+    .eq('provider_discovery_membership.discovery_class', browseDiscoveryClass(state))
+    .eq('provider_discovery_membership.policy_version', DISCOVERY_POLICY_VERSION)
+    .or(structuredIdCountFilter(idsCsv.split(','), field));
+  rejectProviderCount(error, count, opened.proxyStatus());
+  return { value: count, asOf: Date.now() };
+}
+
+async function queryStructuredCount(
+  state: string,
+  field: ProviderCountField,
+  idsCsv: string
+): Promise<CachedCount> {
+  if (
+    (APPROVED_MEMBERSHIP_JURISDICTIONS as readonly string[]).includes(state) &&
+    (await discoveryMembershipDirectoryReady())
+  ) {
+    try {
+      return await queryMembershipStructuredCount(state, field, idsCsv);
+    } catch {
+      // A failed membership read keeps the existing count. It does not become zero.
+    }
+  }
+  return queryLegacyStructuredCount(state, field, idsCsv);
+}
+
+async function queryLegacyStateCount(state: string): Promise<CachedCount> {
   if (!isSupabaseConfigured()) throw new Error('provider count client unavailable');
   const opened = openCountClient();
   if (!opened) throw new Error('provider count client unavailable');
@@ -74,15 +119,44 @@ async function queryStateCount(state: string): Promise<CachedCount> {
   return { value: count, asOf: Date.now() };
 }
 
+async function queryMembershipStateCount(state: string): Promise<CachedCount> {
+  if (!isSupabaseConfigured()) throw new Error('provider count client unavailable');
+  const opened = openCountClient();
+  if (!opened) throw new Error('provider count client unavailable');
+  const { count, error } = await opened.client
+    .from('provider_discovery_membership')
+    .select('provider_id, providers!inner(verified)', { count: 'exact', head: true })
+    .eq('jurisdiction', state)
+    .eq('discovery_class', browseDiscoveryClass(state))
+    .eq('policy_version', DISCOVERY_POLICY_VERSION)
+    .eq('providers.verified', true);
+  rejectProviderCount(error, count, opened.proxyStatus());
+  return { value: count, asOf: Date.now() };
+}
+
+async function queryStateCount(state: string): Promise<CachedCount> {
+  if (
+    (APPROVED_MEMBERSHIP_JURISDICTIONS as readonly string[]).includes(state) &&
+    (await discoveryMembershipDirectoryReady())
+  ) {
+    try {
+      return await queryMembershipStateCount(state);
+    } catch {
+      // A failed membership read keeps the existing state count.
+    }
+  }
+  return queryLegacyStateCount(state);
+}
+
 const cachedStructuredCount = unstable_cache(
   queryStructuredCount,
-  ['provider-structured-head-count-v2'],
+  ['provider-structured-head-count-v2', DISCOVERY_POLICY_VERSION],
   { revalidate: 3600 }
 );
 
 const cachedStateCount = unstable_cache(
   queryStateCount,
-  ['provider-state-head-count-v2'],
+  ['provider-state-head-count-v2', DISCOVERY_POLICY_VERSION],
   { revalidate: 3600 }
 );
 
@@ -99,7 +173,7 @@ export function exactStructuredProviderCount(
   ids: readonly string[]
 ): Promise<HeadCount> {
   const idsCsv = [...new Set(ids.map((id) => id.trim()).filter(Boolean))].join(',');
-  const key = `structured:${state}:${field}:${idsCsv}`;
+  const key = `structured:${DISCOVERY_POLICY_VERSION}:${state}:${field}:${idsCsv}`;
   return rememberCount(key, COUNT_TTL_MS, () =>
     loadCachedCount(cachedStructuredCount(state, field, idsCsv), () =>
       queryStructuredCount(state, field, idsCsv)
@@ -109,7 +183,7 @@ export function exactStructuredProviderCount(
 
 /** Exact verified count for one state license array. Successes are reused for one hour. */
 export function exactVerifiedStateCount(state: string): Promise<HeadCount> {
-  return rememberCount(`state:${state}`, COUNT_TTL_MS, () =>
+  return rememberCount(`state:${DISCOVERY_POLICY_VERSION}:${state}`, COUNT_TTL_MS, () =>
     loadCachedCount(cachedStateCount(state), () => queryStateCount(state))
   );
 }

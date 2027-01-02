@@ -11,6 +11,7 @@
  * version and must be reconciled with B4 before STATE_DIRECTORY_CACHE_RELEASED
  * can change.
  */
+import { discoveryPolicyCacheSegment } from '@/lib/national/classification/discovery-policy';
 import { CLASSIFICATION_REGISTRY_VERSION } from '@/lib/national/classification/types';
 import { DIRECTORY_PAGE_SIZE, DIRECTORY_SPECIALTIES } from '@/lib/directory/params';
 import { LIVE_DIRECTORY_STATES } from '@/lib/research/empty-inventory';
@@ -51,7 +52,7 @@ type Entry<T> = { value: T; asOf: number };
 const store = new Map<string, Entry<unknown>>();
 
 export function stateDirectoryEligibilityPolicy(): string {
-  return `${STATE_DIRECTORY_CACHE_EPOCH}:classification-registry:${CLASSIFICATION_REGISTRY_VERSION}:page-size:${DIRECTORY_PAGE_SIZE}`;
+  return `${STATE_DIRECTORY_CACHE_EPOCH}:classification-registry:${CLASSIFICATION_REGISTRY_VERSION}:${discoveryPolicyCacheSegment()}:page-size:${DIRECTORY_PAGE_SIZE}`;
 }
 
 function blank(value: string | undefined): boolean {

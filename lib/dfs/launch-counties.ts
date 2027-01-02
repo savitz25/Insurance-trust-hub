@@ -314,11 +314,11 @@ export function inventoryScopeNoteForHub(hubSlug: string): string | null {
       return 'Verified NV DOI inventory for this launch is Wave-1 Carson City firms with a Nevada address. Agency/producer firms only.';
     // —— Phase 15 Vermont DFR ——
     case 'burlington':
-      return 'Verified VT DFR inventory for this launch is Wave-1 Burlington / Chittenden firms with a Vermont address. Agencies/firms only — not a bulk individual producer list.';
+      return 'Verified VT DFR inventory for this launch is Wave-1 Burlington / Chittenden insurance producer entities with a Vermont address. Not qualified general agencies and not a bulk individual producer list.';
     case 'montpelier':
-      return 'Verified VT DFR inventory for this launch is Wave-1 Montpelier / central Vermont firms with a Vermont address. Agencies/firms only.';
+      return 'Verified VT DFR inventory for this launch is Wave-1 Montpelier / central Vermont insurance producer entities with a Vermont address. Not qualified general agencies.';
     case 'rutland':
-      return 'Verified VT DFR inventory for this launch is Wave-1 Rutland / southern Vermont firms with a Vermont address. Agencies/firms only.';
+      return 'Verified VT DFR inventory for this launch is Wave-1 Rutland / southern Vermont insurance producer entities with a Vermont address. Not qualified general agencies.';
     // —— Phase 23 Massachusetts DOI ——
     case 'boston':
       return 'Verified MA DOI inventory for this launch is Wave-1 Greater Boston / Suffolk agencies with a Massachusetts address. Agencies/business entities only — licensed companies and carriers are not listed as agencies.';
@@ -328,15 +328,15 @@ export function inventoryScopeNoteForHub(hubSlug: string): string | null {
       return 'Verified MA DOI inventory for this launch is Wave-1 Springfield / Hampden agencies with a Massachusetts address. Agencies/business entities only.';
     // —— Phase 24 Mississippi MID ——
     case 'jackson':
-      return 'Verified MID inventory for this launch is Wave-1 Jackson metro Insurance Producer Entity agencies with a Mississippi address (Hinds / Madison / Rankin cities). Not a bulk individual producer list.';
+      return 'Verified MID inventory for this launch is Wave-1 Jackson metro insurance producer entities with a Mississippi address (Hinds / Madison / Rankin cities). Not qualified general agencies and not a bulk individual producer list.';
     case 'gulfport-biloxi':
-      return 'Verified MID inventory for this launch is Wave-1 Gulf Coast agencies (Gulfport, Biloxi, Ocean Springs, and nearby) with a Mississippi address. Insurance Producer Entity only.';
+      return 'Verified MID inventory for this launch is Wave-1 Gulf Coast insurance producer entities (Gulfport, Biloxi, Ocean Springs, and nearby) with a Mississippi address. Not qualified general agencies.';
     case 'hattiesburg':
-      return 'Verified MID inventory for this launch is Wave-1 Hattiesburg agencies with a Mississippi address. Insurance Producer Entity only.';
+      return 'Verified MID inventory for this launch is Wave-1 Hattiesburg insurance producer entities with a Mississippi address. Not qualified general agencies.';
     case 'southaven':
-      return 'Verified MID inventory for this launch is Wave-1 Southaven / DeSoto agencies with a Mississippi address. Insurance Producer Entity only — not Tennessee Memphis agencies.';
+      return 'Verified MID inventory for this launch is Wave-1 Southaven / DeSoto insurance producer entities with a Mississippi address. Not qualified general agencies and not Tennessee Memphis listings.';
     case 'tupelo':
-      return 'Verified MID inventory for this launch is Wave-1 Tupelo agencies with a Mississippi address. Insurance Producer Entity only.';
+      return 'Verified MID inventory for this launch is Wave-1 Tupelo insurance producer entities with a Mississippi address. Not qualified general agencies.';
     case 'meridian':
       return 'Verified MID inventory for this launch is Wave-1 Meridian agencies with a Mississippi address. Insurance Producer Entity only.';
     default:

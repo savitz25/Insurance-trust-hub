@@ -24,6 +24,12 @@ import {
 } from '@/lib/dfs/loa';
 import { slugifyProducer, type NormalizedDfsProducer } from '@/lib/dfs/normalize';
 import { mayPromoteToPublicProvider } from '@/lib/national/publication';
+import {
+  decideDiscovery,
+  discoverySafeCategories,
+  discoverySafeSpecialties,
+} from '@/lib/national/classification/discovery-policy';
+import { sourceLicenseEntries } from '@/lib/national/classification/promotion-guard';
 
 export type DfsProducerRow = {
   id: string;
@@ -163,9 +169,22 @@ export function evaluatePromotionEligibility(
   }
 
   const caps: LoaCapability[] = classifyLoas(producer.lines_of_authority ?? []);
-  const categories = capabilitiesToInsuranceTypes(caps);
   const entityType = producer.entity_type;
-  const specialties = capabilitiesToSpecialties(caps, entityType);
+  const discovery = decideDiscovery({
+    jurisdiction: 'FL',
+    licenseTypes: producer.lines_of_authority,
+  });
+  const explicitLines = producer.lines_of_authority ?? [];
+  const categories = discoverySafeCategories(
+    discovery,
+    capabilitiesToInsuranceTypes(caps),
+    explicitLines
+  );
+  const specialties = discoverySafeSpecialties(
+    discovery,
+    capabilitiesToSpecialties(caps, entityType),
+    explicitLines
+  );
   const name = producer.display_name || producer.legal_name;
   const city = producer.city || '';
   const county = producer.county;
@@ -176,9 +195,11 @@ export function evaluatePromotionEligibility(
   const homeState = !flAddress ? hqState : null;
 
   const short = [
-    residency === 'non_resident'
-      ? 'FL-licensed (non-resident)'
-      : `Florida DFS-licensed ${entityType === 'business' ? 'agency' : 'producer'}`,
+    !discovery.generalAgencyDiscovery
+      ? 'Florida license on record'
+      : residency === 'non_resident'
+        ? 'FL-licensed (non-resident)'
+        : `Florida DFS-licensed ${entityType === 'business' ? 'agency' : 'producer'}`,
     city ? `office in ${city}` : null,
     homeState ? `(home office ${homeState})` : null,
     flAddress && county ? `(${county} County)` : null,
@@ -203,20 +224,15 @@ export function evaluatePromotionEligibility(
     .join(' ');
 
   const license_info: LicenseInfo = {
-    licenses: [
-      {
-        state: 'FL',
-        license_number: producer.license_number,
-        type: producer.lines_of_authority?.[0] || 'Insurance Producer',
-        verification_url: FL_DFS_LOOKUP_URL,
-        source: FL_DFS_REGULATOR,
-        checkedAt,
-        method: 'automated',
-        notes: `Imported from ${FL_DFS_SOURCE_URL}; residency=${residency}; home_address_state=${homeState ?? 'n/a'}; identity match accepted for promotion. FL license only — home state is not a second verified jurisdiction.`,
-        status: 'verified',
-        identityMatchAccepted: true,
-      },
-    ],
+    licenses: sourceLicenseEntries({
+      state: 'FL',
+      licenseNumber: producer.license_number,
+      licenseTypes: producer.lines_of_authority ?? [],
+      verificationUrl: FL_DFS_LOOKUP_URL,
+      source: FL_DFS_REGULATOR,
+      checkedAt,
+      notes: `Imported from ${FL_DFS_SOURCE_URL}; residency=${residency}; home_address_state=${homeState ?? 'n/a'}; identity match accepted for promotion. FL license only — home state is not a second verified jurisdiction.`,
+    }),
     audit: [
       {
         at: checkedAt,

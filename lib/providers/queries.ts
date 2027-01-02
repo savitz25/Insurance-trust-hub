@@ -26,9 +26,23 @@ import {
 } from '@/lib/directory/city-query';
 import {
   applyConsumerDiscoveryLicenseFilter,
+  exactLicenseSearchOrClause,
+  exactNameSearchText,
   publicAdjusterMatchOrClause,
+  queryIsExactLicenseLookup,
 } from '@/lib/directory/discovery-license-filter';
 import { boundPlannedDirectoryTotal } from './planned-directory-total';
+import { DISCOVERY_POLICY_VERSION } from '@/lib/national/classification/discovery-policy';
+import {
+  APPROVED_MEMBERSHIP_JURISDICTIONS,
+  browseDiscoveryClass,
+  directoryUsesMembershipProjection,
+  discoveryProjectionActive,
+} from '@/lib/national/classification/discovery-projection-gate';
+import {
+  clearDiscoveryProjectionReadinessCache,
+  discoveryMembershipDirectoryReady,
+} from '@/lib/national/classification/discovery-projection-read';
 
 /**
  * Phase 1 — public directory returns verified TrustState only.
@@ -67,15 +81,59 @@ export async function getProviders(
     // Every directory read uses a planned count. An exact count of the ZIP jsonb
     // equality, a licensed-state scan, a name ILIKE, or a county predicate is the
     // statement that hits SQLSTATE 57014 and surfaces as a providers 5xx.
+    const stateCode = filters.state?.trim().toUpperCase();
+    // Never treat a ZIP as a name/description ILIKE.
+    const nameQuery =
+      filters.query && !looksLikeZip(filters.query) ? filters.query.trim() : '';
+    const exactLicense = Boolean(nameQuery && queryIsExactLicenseLookup(nameQuery));
+    const exactName = nameQuery && !exactLicense ? exactNameSearchText(nameQuery) : null;
+    // Flag off, a failed status read, or a stale projection keeps select('*')
+    // and the Florida license predicate. Directory, hubs, counts, navigation,
+    // and Ask all enter through this function. The membership filter is
+    // applied here, before range(). Exact name and exact license do not
+    // require an agency membership.
+    const projectionReady = await discoveryMembershipDirectoryReady();
+    // National browse and ZIP browse keep providers outside the six projected
+    // jurisdictions. An inner membership join would drop them. A state browse
+    // of FL, TX, NV, OH, MS, or VT still applies eligibility before range().
+    const stateScopedProjection = Boolean(
+      stateCode &&
+        !filters.zip &&
+        (APPROVED_MEMBERSHIP_JURISDICTIONS as readonly string[]).includes(stateCode),
+    );
+    const membershipDiscovery =
+      stateScopedProjection &&
+      directoryUsesMembershipProjection({
+        flagAuthorized: discoveryProjectionActive(),
+        projectionReady,
+        exactIdentity: exactLicense || Boolean(exactName),
+      });
+    // MS and VT browse producer memberships. Other approved states, and a
+    // national browse with no state, stay on agency. Producers are not agencies.
+    const browseClass = browseDiscoveryClass(stateCode);
+
+    const offset = filters.offset ?? 0;
+    const limit = filters.limit ?? 24;
+    const buildQuery = (useMembership: boolean) => {
     let query = supabase
       .from('providers')
       .select('*', { count: 'planned' })
       .eq('verified', true);
 
-    const stateCode = filters.state?.trim().toUpperCase();
-    // Never treat a ZIP as a name/description ILIKE.
-    const nameQuery =
-      filters.query && !looksLikeZip(filters.query) ? filters.query.trim() : '';
+    if (useMembership) {
+      let projected = supabase
+        .from('providers')
+        .select('*, provider_discovery_membership!inner(discovery_class, jurisdiction)', {
+          count: 'planned',
+        })
+        .eq('verified', true)
+        .eq('provider_discovery_membership.discovery_class', browseClass)
+        .eq('provider_discovery_membership.policy_version', DISCOVERY_POLICY_VERSION);
+      if (stateCode && !filters.zip) {
+        projected = projected.eq('provider_discovery_membership.jurisdiction', stateCode);
+      }
+      query = projected as unknown as typeof query;
+    }
 
     if (filters.zip) {
       query = applyDirectoryZipScope(query, filters.zip);
@@ -99,7 +157,9 @@ export async function getProviders(
     } else if (filters.specialty) {
       query = query.contains('specialties', [filters.specialty]);
     }
-    if (nameQuery) {
+    if (exactName) {
+      query = query.ilike('name', exactName);
+    } else if (nameQuery && !exactLicense) {
       const cityKey = recognizedDirectoryCityQuery(nameQuery);
       if (cityKey) {
         const cityColumn = directoryCityColumnValue(cityKey);
@@ -110,9 +170,15 @@ export async function getProviders(
         query = query.or(`name.ilike.%${nameQuery}%,description.ilike.%${nameQuery}%`);
       }
     }
-    query = applyConsumerDiscoveryLicenseFilter(query, {
-      allowAdjusting: filters.specialty === 'Public Adjuster',
-    });
+    if (exactLicense) {
+      // Held, excluded, title, and producer rows stay reachable by exact license.
+      // jsonb containment matches every stored license_number. It is not licenses[0].
+      query = query.or(exactLicenseSearchOrClause(nameQuery));
+    } else if (!useMembership && !exactName) {
+      query = applyConsumerDiscoveryLicenseFilter(query, {
+        allowAdjusting: filters.specialty === 'Public Adjuster',
+      });
+    }
     // Research convenience only — not a quality rank
     if (filters.hasAppointmentSnapshot) {
       query = query.not('contact->appointment_snapshot', 'is', null);
@@ -131,12 +197,19 @@ export async function getProviders(
     } else {
       query = query.order('name', { ascending: true }).order('id', { ascending: true });
     }
-    const offset = filters.offset ?? 0;
-    const limit = filters.limit ?? 24;
-    // Exact page range — over-fetch would skip/duplicate rows across pages
+    // Exact page range — over-fetch would skip/duplicate rows across pages.
+    // Classification is already applied above, before this range.
     query = query.range(offset, offset + Math.max(limit, 1) - 1);
+    return query;
+    };
 
-    const { data, error, count } = await query;
+    let activeQuery = buildQuery(membershipDiscovery);
+    let { data, error, count } = await activeQuery;
+    if (membershipDiscovery && error) {
+      clearDiscoveryProjectionReadinessCache();
+      activeQuery = buildQuery(false);
+      ({ data, error, count } = await activeQuery);
+    }
 
     if (error || !data) {
       captureProviderStatementTimeout(error, {

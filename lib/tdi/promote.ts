@@ -28,6 +28,12 @@ import {
 } from '@/lib/tdi/qualifications';
 import { inferTxResidency, slugifyTdiProducer } from '@/lib/tdi/normalize';
 import type { LoaCapability } from '@/lib/dfs/loa';
+import {
+  decideDiscovery,
+  discoverySafeCategories,
+  discoverySafeSpecialties,
+} from '@/lib/national/classification/discovery-policy';
+import { sourceLicenseEntries } from '@/lib/national/classification/promotion-guard';
 
 export type TdiProducerRow = {
   id: string;
@@ -174,8 +180,22 @@ export function evaluateTdiPromotionEligibility(
     ...(producer.license_types ?? []),
     ...(producer.qualifications ?? []),
   ]);
-  const categories = tdiCapabilitiesToInsuranceTypes(caps);
-  const specialties = tdiCapabilitiesToSpecialties(caps);
+  const discovery = decideDiscovery({
+    jurisdiction: 'TX',
+    licenseTypes: producer.license_types,
+    qualifications: producer.qualifications,
+  });
+  const explicitQualifications = producer.qualifications ?? [];
+  const categories = discoverySafeCategories(
+    discovery,
+    tdiCapabilitiesToInsuranceTypes(caps),
+    explicitQualifications
+  );
+  const specialties = discoverySafeSpecialties(
+    discovery,
+    tdiCapabilitiesToSpecialties(caps),
+    explicitQualifications
+  );
   const name = producer.display_name || producer.legal_name;
   const city = producer.city || '';
   const residency = inferTxResidency(hqState);
@@ -187,7 +207,11 @@ export function evaluateTdiPromotionEligibility(
       : null;
 
   const short = [
-    residency === 'non_resident' ? 'TX-licensed (non-resident)' : 'Texas TDI–licensed agency',
+    !discovery.generalAgencyDiscovery
+      ? 'Texas license on record'
+      : residency === 'non_resident'
+        ? 'TX-licensed (non-resident)'
+        : 'Texas TDI–licensed agency',
     city ? `office in ${city}` : null,
     homeState ? `(home office ${homeState})` : null,
     attachHub && county ? `(${county} County)` : null,
@@ -215,20 +239,16 @@ export function evaluateTdiPromotionEligibility(
     .join(' ');
 
   const license_info: LicenseInfo = {
-    licenses: [
-      {
-        state: 'TX',
-        license_number: producer.license_number,
-        type: producer.license_types?.[0] || producer.qualifications?.[0] || 'Agency',
-        verification_url: TX_TDI_LOOKUP_URL,
-        source: TX_TDI_REGULATOR,
-        checkedAt,
-        method: 'automated',
-        notes: `Imported from ${TX_TDI_SOURCE_URL}; NPN ${producer.npn ?? 'n/a'}; residency=${residency ?? 'unknown'}; home_address_state=${homeState ?? 'n/a'}; identity match accepted for promotion. TX license only — home state is not a second verified jurisdiction.`,
-        status: 'verified',
-        identityMatchAccepted: true,
-      },
-    ],
+    licenses: sourceLicenseEntries({
+      state: 'TX',
+      licenseNumber: producer.license_number,
+      licenseTypes: producer.license_types ?? [],
+      evidenceTypes: producer.qualifications ?? [],
+      verificationUrl: TX_TDI_LOOKUP_URL,
+      source: TX_TDI_REGULATOR,
+      checkedAt,
+      notes: `Imported from ${TX_TDI_SOURCE_URL}; NPN ${producer.npn ?? 'n/a'}; residency=${residency ?? 'unknown'}; home_address_state=${homeState ?? 'n/a'}; identity match accepted for promotion. TX license only — home state is not a second verified jurisdiction.`,
+    }),
     audit: [
       {
         at: checkedAt,

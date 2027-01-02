@@ -17,6 +17,13 @@ import { buildMetadata } from '@/lib/seo/metadata';
 import { shareRouteOgImage } from '@/lib/seo/share-hub';
 import { JsonLd } from '@/lib/seo/json-ld';
 import { buildInsuranceAgencySchema } from '@/lib/seo/schemas';
+import { buildWebPageJsonLd } from '@/lib/seo/research-seo';
+import { decideFromProvider } from '@/lib/national/classification/discovery-policy';
+import {
+  discoveryProjectionActive,
+  discoveryRobotsNoIndex,
+} from '@/lib/national/classification/discovery-projection-gate';
+import { loadProfileDiscoveryProjection } from '@/lib/national/classification/discovery-projection-read';
 import nextDynamic from 'next/dynamic';
 import { INSURANCE_TYPES, US_STATES } from '@/lib/constants';
 import { StarRating } from '@/components/star-rating';
@@ -127,6 +134,10 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
     }
     const trust = resolveProviderTrustState(provider);
     const verified = canShowAsVerified(trust);
+    const projectionActive = discoveryProjectionActive();
+    const projection = projectionActive
+      ? await loadProfileDiscoveryProjection(provider.id, provider.states_licensed)
+      : null;
     const og = verified
       ? shareRouteOgImage(
           `/providers/${slug}`,
@@ -139,7 +150,7 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
         provider.short_description ??
         `Research ${provider.name} in ${provider.city}, ${provider.state}. Re-check licenses on official state tools.`,
       path: `/providers/${slug}`,
-      noIndex: !verified,
+      noIndex: !verified || discoveryRobotsNoIndex(projectionActive, projection),
       imageUrl: og?.url,
       imageAlt: og?.alt,
     });
@@ -265,9 +276,27 @@ export default async function ProviderPage({ params, searchParams }: ProviderPag
   // matches, and never on a plain agency profile with no such relationship.
   const showGovernmentVerification = governmentVerificationApplicable(provider);
 
-  const businessType = specialties.some((item) => /independent agency/i.test(item))
-    ? 'Independent insurance agency'
-    : 'Insurance agency';
+  const discovery = decideFromProvider(provider);
+  const businessType =
+    discovery.discoveryClass === 'agency' &&
+    specialties.some((item) => /independent agency/i.test(item))
+      ? 'Independent insurance agency'
+      : discovery.profileLabel;
+  const classificationLine =
+    discovery.classificationEvidence === 'class'
+      ? discovery.presentedClassifications.length
+        ? `License classification: ${discovery.presentedClassifications.join('; ')}`
+        : 'License classification: held'
+      : 'Business license class is not stored on this listing.';
+  const retrievalLines = (provider.licenses ?? [])
+    .map((license) => {
+      const bits = [
+        license.source?.trim() || null,
+        license.checkedAt?.trim() ? `retrieved ${license.checkedAt.trim()}` : null,
+      ].filter(Boolean);
+      return bits.join(' · ');
+    })
+    .filter((line, index, all) => line && all.indexOf(line) === index);
   const glanceLines = loaTags.length
     ? loaTags.slice(0, 4)
     : insuranceTypes
@@ -294,7 +323,18 @@ export default async function ProviderPage({ params, searchParams }: ProviderPag
   return (
     <>
       <ProfileViewedBeacon surface="provider_profile" state={provider.state} />
-      <JsonLd data={buildInsuranceAgencySchema(provider)} />
+      {discovery.schemaType === 'InsuranceAgency' ? (
+        <JsonLd data={buildInsuranceAgencySchema(provider)} />
+      ) : null}
+      {discovery.schemaType === 'WebPage' ? (
+        <JsonLd
+          data={buildWebPageJsonLd({
+            path: `/providers/${slug}`,
+            name: provider.name,
+            description: 'Business license class is not stored on this listing.',
+          })}
+        />
+      ) : null}
 
       <div className="border-b bg-muted/20">
         <div className="container mx-auto px-4 py-8 md:py-10">
@@ -321,6 +361,12 @@ export default async function ProviderPage({ params, searchParams }: ProviderPag
           {licenseOnFileLabel ? (
             <p className="mt-1 text-base font-medium text-[#0A2540]">{licenseOnFileLabel}</p>
           ) : null}
+          <p className="mt-1 text-sm text-[#1E293B]">{classificationLine}</p>
+          {retrievalLines.map((line) => (
+            <p key={line} className="mt-1 text-sm text-muted-foreground">
+              {line}
+            </p>
+          ))}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <InsuranceVerificationBadge verification={publicView.verification} />
             {freshness.badge ? (
