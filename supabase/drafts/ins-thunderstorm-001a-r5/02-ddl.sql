@@ -320,7 +320,7 @@ END;
 $fn$;
 
 COMMENT ON FUNCTION public.r5_discovery_class(text, text[], text[], text) IS
-  'INS-THUNDERSTORM-001A-R5 policy ins-thunderstorm-001a-r5.1. NOT APPLIED until this draft is authorized. Mirrors discovery-policy.ts. Do not edit source rows when a count gate disagrees.';
+  'INS-THUNDERSTORM-001A-R5 policy ins-thunderstorm-001a-r5.2. NOT APPLIED until this draft is authorized. Mirrors discovery-policy.ts. Do not edit source rows when a count gate disagrees.';
 
 CREATE TABLE IF NOT EXISTS public.provider_discovery_membership (
   provider_id uuid NOT NULL REFERENCES public.providers (id) ON DELETE CASCADE,
@@ -401,11 +401,14 @@ REVOKE ALL ON TABLE public.provider_discovery_backfill_cursor FROM authenticated
 CREATE TABLE IF NOT EXISTS public.provider_discovery_projection_status (
   id integer PRIMARY KEY CHECK (id = 1),
   policy_version text NOT NULL,
-  backfill_completed_at timestamptz
+  backfill_completed_at timestamptz,
+  counts_verified_at timestamptz,
+  access_granted_at timestamptz,
+  refresh_installed_at timestamptz
 );
 
 COMMENT ON TABLE public.provider_discovery_projection_status IS
-  'One row. The application reads it before using membership for directory or counts. NOT APPLIED from the R5 candidate.';
+  'One row. Activation requires backfill, count verification, access, and refresh stamps. Backfill alone is not authorization. NOT APPLIED from the R5 candidate.';
 
 ALTER TABLE public.provider_discovery_projection_status ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.provider_discovery_projection_status FORCE ROW LEVEL SECURITY;

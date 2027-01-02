@@ -12,7 +12,10 @@
 import type { Provider } from '@/types/provider';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { createPublicClient } from '@/lib/supabase/public';
-import { APPROVED_MEMBERSHIP_JURISDICTIONS } from '@/lib/national/classification/discovery-projection-gate';
+import {
+  APPROVED_MEMBERSHIP_JURISDICTIONS,
+  browseDiscoveryClass,
+} from '@/lib/national/classification/discovery-projection-gate';
 import { DISCOVERY_POLICY_VERSION } from '@/lib/national/classification/discovery-policy';
 import {
   clearDiscoveryProjectionReadinessCache,
@@ -135,7 +138,7 @@ function hubQuery(supabase: HubClient, state: string, useMembership: boolean): L
     .select('*, provider_discovery_membership!inner(discovery_class, jurisdiction)')
     .eq('verified', true)
     .contains('states_licensed', [state])
-    .eq('provider_discovery_membership.discovery_class', 'agency')
+    .eq('provider_discovery_membership.discovery_class', browseDiscoveryClass(state))
     .eq('provider_discovery_membership.jurisdiction', state)
     .eq('provider_discovery_membership.policy_version', DISCOVERY_POLICY_VERSION) as unknown as LegacyHubQuery;
 }

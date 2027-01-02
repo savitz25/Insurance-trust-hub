@@ -4,13 +4,13 @@ Status: NOT AUTHORIZED. Proposal only. Do not execute the SQL in this document. 
 
 The in-memory policy in `lib/national/classification/discovery-policy.ts` remains the eligibility rule until the membership projection is authorized. Live directory, hub, and count queries stay on the current Florida predicate while `INS_THUNDERSTORM_001A_DISCOVERY_PROJECTION` is unset. `expressibleGeneralAgencyOrClause` stays unused. Sitemap provider URLs stay empty.
 
-`DISCOVERY_POLICY_VERSION` is `ins-thunderstorm-001a-r5.1`. Head-count cache keys `provider-structured-head-count-v2` and `provider-state-head-count-v2` include it. `stateDirectoryEligibilityPolicy` appends `discovery-policy:ins-thunderstorm-001a-r5.1`. `STATE_DIRECTORY_CACHE_RELEASED` stays false. Directory-result caching stays disabled. Do not bump `CLASSIFICATION_REGISTRY_VERSION`. Do not add a JSON or to those counts. Do not raise `statement_timeout`.
+`DISCOVERY_POLICY_VERSION` is `ins-thunderstorm-001a-r5.2`. Head-count cache keys `provider-structured-head-count-v2` and `provider-state-head-count-v2` include it. `stateDirectoryEligibilityPolicy` appends `discovery-policy:ins-thunderstorm-001a-r5.2`. `STATE_DIRECTORY_CACHE_RELEASED` stays false. Directory-result caching stays disabled. Do not bump `CLASSIFICATION_REGISTRY_VERSION`. Do not add a JSON or to those counts. Do not raise `statement_timeout`.
 
 ## Robots gate
 
 Profile robots stay `noIndex: !verified` while the classification projection is absent, incomplete, unverified, or disabled. Merging this application code does not activate `decideFromProvider` as the robots determination. The second term is `discoveryRobotsNoIndex`, and that term is false unless the server flag equals `authorized` and the membership read returns status `ready` with no index-eligible membership. A missing table, empty rows, RLS denial, or query error preserves the existing robots behavior.
 
-The flag is read only on the server. It is not a `NEXT_PUBLIC` variable. This candidate does not set it.
+The flag is read only on the server. It is not a `NEXT_PUBLIC` variable. This candidate does not set it. The status row authorizes activation only when `backfill_completed_at`, `counts_verified_at`, `access_granted_at`, and `refresh_installed_at` are all set for this policy version. Backfill alone does not.
 
 ## Why a projection is required
 
@@ -30,7 +30,7 @@ Membership classes are `agency`, `title`, `excluded`, `held`, `unresolved`, and 
 
 Mississippi and Vermont producer memberships use `producer`: indexable, outside provider sitemaps, schema null, label `Producer license on record`. Adjuster tokens stay `excluded`.
 
-After a separate authorization, general-agency lists for one state use an inner membership filter on `discovery_class = 'agency'` and that jurisdiction, before `range()`. Exact license lookup does not also require an agency membership. Held, excluded, and unresolved rows stay reachable by exact name and exact license. The folded key is uppercase with whitespace removed. Punctuation and leading zeros stay. `000123` does not match `123`. `L 125571` matches `L125571`. `L-125571` does not. A punctuation collision is reported and does not select an entity.
+After a separate authorization, Florida, Texas, Nevada, and Ohio general-agency lists use an inner membership filter on `discovery_class = 'agency'` and that jurisdiction, before `range()`. Mississippi and Vermont browse uses `discovery_class = 'producer'`, with a producer label and a producer count. Those rows are not qualified general agencies and are not part of the 120851 agency memberships. A national browse with no state stays on `agency`. Exact license lookup does not also require an agency membership. Held, excluded, title, and producer rows stay reachable by exact name and exact license. The folded key is uppercase with whitespace removed. Punctuation and leading zeros stay. `000123` does not match `123`. `L 125571` matches `L125571`. `L-125571` does not. A punctuation collision is reported and does not select an entity.
 
 The live sitemap array stays `[]`.
 
@@ -51,7 +51,7 @@ If the promotion link is missing, write no membership row and report the provide
 These three provider ids are the closed set. There is no general bypass.
 
 - Opero / Menlo `c5f1e44f-8f30-4104-a49b-7ca721ad75ad`: Texas `agency` and Vermont `producer` only. This does not classify California, Idaho, or any other jurisdiction. The Menlo test fixture id is different and is not this record.
-- BBS Insurance Inc `f6aaca46-793c-416c-a23e-bfd6a38213c9`: explicit hold. Jurisdiction is unknown until preflight reads `states_licensed`. Outside the four-state held census.
+- BBS Insurance Inc `f6aaca46-793c-416c-a23e-bfd6a38213c9`: explicit hold. No source file in this candidate stores `states_licensed` for this id. The census reports the stored array and does not invent a state. Only an already stored FL, TX, NV, OH, MS, or VT value becomes a held membership. Any other state stays out of the six-state projection and does not block that projection. Outside the four-state held census.
 - 1ST WIN INSURANCE, LLC `83e94abe-2ce1-42b6-8455-ac88806ed514`: explicit hold, same rule. Outside the four-state held census.
 
 ### Writes the projection is expected to match

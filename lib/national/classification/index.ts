@@ -75,12 +75,15 @@ export {
 export {
   DISCOVERY_PROJECTION_FLAG,
   APPROVED_MEMBERSHIP_JURISDICTIONS,
+  NEUTRAL_PRODUCER_JURISDICTIONS,
   assessMembershipProjection,
+  browseDiscoveryClass,
   directoryUsesMembershipProjection,
   discoveryProjectionActive,
   discoveryRobotsNoIndex,
   membershipKeepsProfileIndexable,
   projectionFromMemberships,
+  projectionStatusAuthorizesActivation,
   type DiscoveryProjection,
   type DiscoveryProjectionStatus,
   type MembershipAssessmentRow,
@@ -94,4 +97,5 @@ export {
   OPERO_MENLO_PROVIDER_ID,
   applyApprovedManualMemberships,
   isApprovedManualProvider,
+  isProviderGrainHold,
 } from './manual-exceptions';

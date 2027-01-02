@@ -24,7 +24,7 @@ import { classifyFlDfsTycl } from '../fl-dfs-tycl';
  * This is not CLASSIFICATION_REGISTRY_VERSION.
  * Directory-result caching stays disabled. Do not copy B5 state-browse-cache.
  */
-export const DISCOVERY_POLICY_VERSION = 'ins-thunderstorm-001a-r5.1';
+export const DISCOVERY_POLICY_VERSION = 'ins-thunderstorm-001a-r5.2';
 
 /**
  * Approved membership population from the reviewed census.

@@ -232,16 +232,25 @@ export type Database = {
           id: number;
           policy_version: string;
           backfill_completed_at: string | null;
+          counts_verified_at: string | null;
+          access_granted_at: string | null;
+          refresh_installed_at: string | null;
         };
         Insert: {
           id: number;
           policy_version: string;
           backfill_completed_at?: string | null;
+          counts_verified_at?: string | null;
+          access_granted_at?: string | null;
+          refresh_installed_at?: string | null;
         };
         Update: {
           id?: number;
           policy_version?: string;
           backfill_completed_at?: string | null;
+          counts_verified_at?: string | null;
+          access_granted_at?: string | null;
+          refresh_installed_at?: string | null;
         };
         Relationships: [];
       };

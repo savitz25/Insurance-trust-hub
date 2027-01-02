@@ -35,6 +35,7 @@ import { boundPlannedDirectoryTotal } from './planned-directory-total';
 import { DISCOVERY_POLICY_VERSION } from '@/lib/national/classification/discovery-policy';
 import {
   APPROVED_MEMBERSHIP_JURISDICTIONS,
+  browseDiscoveryClass,
   directoryUsesMembershipProjection,
   discoveryProjectionActive,
 } from '@/lib/national/classification/discovery-projection-gate';
@@ -103,6 +104,9 @@ export async function getProviders(
         projectionReady,
         exactIdentity: exactLicense || Boolean(exactName),
       });
+    // MS and VT browse producer memberships. Other approved states, and a
+    // national browse with no state, stay on agency. Producers are not agencies.
+    const browseClass = browseDiscoveryClass(stateCode);
 
     const offset = filters.offset ?? 0;
     const limit = filters.limit ?? 24;
@@ -119,7 +123,7 @@ export async function getProviders(
           count: 'planned',
         })
         .eq('verified', true)
-        .eq('provider_discovery_membership.discovery_class', 'agency')
+        .eq('provider_discovery_membership.discovery_class', browseClass)
         .eq('provider_discovery_membership.policy_version', DISCOVERY_POLICY_VERSION);
       if (stateCode && !filters.zip) {
         projected = projected.eq('provider_discovery_membership.jurisdiction', stateCode);

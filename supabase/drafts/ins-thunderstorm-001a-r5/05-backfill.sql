@@ -16,7 +16,7 @@
 -- License numbers use r5_fold_license_numbers: every stored number, no fixed slot.
 -- Whitespace is removed. Punctuation and leading zeros stay.
 -- If a later count gate disagrees, stop. Do not change source rows to force a count.
--- Policy version ins-thunderstorm-001a-r5.1.
+-- Policy version ins-thunderstorm-001a-r5.2.
 
 SET lock_timeout = '3s';
 SET statement_timeout = '20s';
@@ -82,7 +82,7 @@ BEGIN
         batch.license_numbers_folded,
         'dfs_producers',
         batch.producer_id::text,
-        'ins-thunderstorm-001a-r5.1'
+        'ins-thunderstorm-001a-r5.2'
       FROM batch
       ON CONFLICT (provider_id, jurisdiction) DO UPDATE
       SET discovery_class = EXCLUDED.discovery_class,
@@ -119,7 +119,7 @@ BEGIN
       SELECT batch.provider_id, 'TX', batch.discovery_class,
              CASE WHEN batch.discovery_class = 'unresolved' THEN 'absent' ELSE 'class' END,
              batch.license_numbers_folded, 'tdi_producers', batch.producer_id::text,
-             'ins-thunderstorm-001a-r5.1'
+             'ins-thunderstorm-001a-r5.2'
       FROM batch
       ON CONFLICT (provider_id, jurisdiction) DO UPDATE
       SET discovery_class = EXCLUDED.discovery_class,
@@ -156,7 +156,7 @@ BEGIN
       SELECT batch.provider_id, 'NV', batch.discovery_class,
              CASE WHEN batch.discovery_class = 'unresolved' THEN 'absent' ELSE 'class' END,
              batch.license_numbers_folded, 'nv_producers', batch.producer_id::text,
-             'ins-thunderstorm-001a-r5.1'
+             'ins-thunderstorm-001a-r5.2'
       FROM batch
       ON CONFLICT (provider_id, jurisdiction) DO UPDATE
       SET discovery_class = EXCLUDED.discovery_class,
@@ -193,7 +193,7 @@ BEGIN
       SELECT batch.provider_id, 'OH', batch.discovery_class,
              CASE WHEN batch.discovery_class = 'unresolved' THEN 'absent' ELSE 'class' END,
              batch.license_numbers_folded, 'odi_producers', batch.producer_id::text,
-             'ins-thunderstorm-001a-r5.1'
+             'ins-thunderstorm-001a-r5.2'
       FROM batch
       ON CONFLICT (provider_id, jurisdiction) DO UPDATE
       SET discovery_class = EXCLUDED.discovery_class,
@@ -230,7 +230,7 @@ BEGIN
       SELECT batch.provider_id, 'MS', batch.discovery_class,
              CASE WHEN batch.discovery_class = 'unresolved' THEN 'absent' ELSE 'class' END,
              batch.license_numbers_folded, 'ms_producers', batch.producer_id::text,
-             'ins-thunderstorm-001a-r5.1'
+             'ins-thunderstorm-001a-r5.2'
       FROM batch
       ON CONFLICT (provider_id, jurisdiction) DO UPDATE
       SET discovery_class = EXCLUDED.discovery_class,
@@ -267,7 +267,7 @@ BEGIN
       SELECT batch.provider_id, 'VT', batch.discovery_class,
              CASE WHEN batch.discovery_class = 'unresolved' THEN 'absent' ELSE 'class' END,
              batch.license_numbers_folded, 'vt_producers', batch.producer_id::text,
-             'ins-thunderstorm-001a-r5.1'
+             'ins-thunderstorm-001a-r5.2'
       FROM batch
       ON CONFLICT (provider_id, jurisdiction) DO UPDATE
       SET discovery_class = EXCLUDED.discovery_class,
@@ -331,7 +331,7 @@ SELECT
   ARRAY[]::text[],
   'manual_exception',
   'c5f1e44f-8f30-4104-a49b-7ca721ad75ad',
-  'ins-thunderstorm-001a-r5.1'
+  'ins-thunderstorm-001a-r5.2'
 WHERE EXISTS (
   SELECT 1 FROM public.providers WHERE id = 'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid
 )
@@ -341,7 +341,7 @@ SET
   classification_evidence = 'class',
   source_table = 'manual_exception',
   source_record_id = 'c5f1e44f-8f30-4104-a49b-7ca721ad75ad',
-  policy_version = 'ins-thunderstorm-001a-r5.1',
+  policy_version = 'ins-thunderstorm-001a-r5.2',
   projected_at = now();
 
 INSERT INTO public.provider_discovery_membership (
@@ -356,7 +356,7 @@ SELECT
   ARRAY[]::text[],
   'manual_exception',
   'c5f1e44f-8f30-4104-a49b-7ca721ad75ad',
-  'ins-thunderstorm-001a-r5.1'
+  'ins-thunderstorm-001a-r5.2'
 WHERE EXISTS (
   SELECT 1 FROM public.providers WHERE id = 'c5f1e44f-8f30-4104-a49b-7ca721ad75ad'::uuid
 )
@@ -366,7 +366,7 @@ SET
   classification_evidence = 'class',
   source_table = 'manual_exception',
   source_record_id = 'c5f1e44f-8f30-4104-a49b-7ca721ad75ad',
-  policy_version = 'ins-thunderstorm-001a-r5.1',
+  policy_version = 'ins-thunderstorm-001a-r5.2',
   projected_at = now();
 
 -- BBS Insurance Inc and 1ST WIN INSURANCE, LLC. Hold only states already on the provider.
@@ -383,7 +383,7 @@ SELECT
   ARRAY[]::text[],
   'manual_exception',
   p.id::text,
-  'ins-thunderstorm-001a-r5.1'
+  'ins-thunderstorm-001a-r5.2'
 FROM public.providers AS p
 CROSS JOIN LATERAL unnest(p.states_licensed) AS state_code
 WHERE p.id IN (
@@ -397,29 +397,21 @@ SET
   classification_evidence = 'class',
   source_table = 'manual_exception',
   source_record_id = EXCLUDED.source_record_id,
-  policy_version = 'ins-thunderstorm-001a-r5.1',
+  policy_version = 'ins-thunderstorm-001a-r5.2',
   projected_at = now();
 
--- Mark the projection ready only after every jurisdiction cursor has completed.
--- Run this after the six batch calls return 0 and the manual rows above have run.
+-- Stamp backfill only. This does not authorize activation.
+-- Count verification, access, and refresh stamp their own columns later.
+-- Do not require BBS or 1ST WIN to have an in-scope membership. A state
+-- outside FL, TX, NV, OH, MS, and VT is not added and does not block this stamp.
 INSERT INTO public.provider_discovery_projection_status (id, policy_version, backfill_completed_at)
-SELECT 1, 'ins-thunderstorm-001a-r5.1', now()
+SELECT 1, 'ins-thunderstorm-001a-r5.2', now()
 WHERE (
   SELECT count(*)
   FROM public.provider_discovery_backfill_cursor
   WHERE jurisdiction IN ('FL', 'TX', 'NV', 'OH', 'MS', 'VT')
     AND completed_at IS NOT NULL
 ) = 6
-AND (
-  SELECT count(DISTINCT provider_id)
-  FROM public.provider_discovery_membership
-  WHERE provider_id IN (
-    'f6aaca46-793c-416c-a23e-bfd6a38213c9'::uuid,
-    '83e94abe-2ce1-42b6-8455-ac88806ed514'::uuid
-  )
-    AND discovery_class = 'held'
-    AND source_table = 'manual_exception'
-) = 2
 ON CONFLICT (id) DO UPDATE
 SET policy_version = EXCLUDED.policy_version,
     backfill_completed_at = EXCLUDED.backfill_completed_at;

@@ -10,9 +10,11 @@
  *
  * BBS Insurance Inc f6aaca46-793c-416c-a23e-bfd6a38213c9 and
  * 1ST WIN INSURANCE, LLC 83e94abe-2ce1-42b6-8455-ac88806ed514 are explicit
- * holds. Their jurisdictions are not known in this candidate. They are
- * outside the four-state held census of 9. Do not invent a state, a license
- * number, or a source row for them. Hold only memberships already present.
+ * holds. No source file in this candidate stores their states_licensed.
+ * Do not invent a state, a license number, or a source row. Hold only
+ * memberships already present inside FL, TX, NV, OH, MS, and VT. An empty
+ * list stays empty. A state outside those six is not added to the projection
+ * and does not block the six-state status row. The profile hold is separate.
  */
 
 import type { ClassificationEvidence, DiscoveryClass } from './discovery-policy';
@@ -42,6 +44,14 @@ export interface ManualDiscoveryMembership {
 
 export function isApprovedManualProvider(providerId: string): boolean {
   return (APPROVED_MANUAL_PROVIDER_IDS as readonly string[]).includes(providerId);
+}
+
+/** Hold that does not invent a jurisdiction row when no in-scope membership exists. */
+export function isProviderGrainHold(providerId: string): boolean {
+  return (
+    providerId === BBS_INSURANCE_PROVIDER_ID ||
+    providerId === FIRST_WIN_INSURANCE_PROVIDER_ID
+  );
 }
 
 function withManual(

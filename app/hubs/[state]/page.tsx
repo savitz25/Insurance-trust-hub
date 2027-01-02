@@ -291,7 +291,7 @@ export default async function StateHubsPage({
             >
               VT DFR / SBS licensee lookup
             </a>
-            . Agencies/firms only. Medicare specialty is never inferred from VT DFR alone.
+            . Insurance producer entities only, not qualified general agencies. Medicare specialty is never inferred from VT DFR alone.
           </>
         ) : isMassachusetts ? (
           <>
@@ -659,7 +659,7 @@ export default async function StateHubsPage({
           </ul>
           <p className="mt-4 text-xs text-muted-foreground leading-relaxed">
             Wave 1: Jackson metro, Gulfport–Biloxi, Hattiesburg, Southaven / DeSoto, Tupelo, and
-            Meridian. Mississippi-addressed Insurance Producer Entity agencies only —
+            Meridian. Mississippi-addressed insurance producer entities only, not qualified general agencies —
             out-of-state headquarters stay off city hubs. Greenville is in the file but too
             thin for a dedicated hub. We will not invent listings.
           </p>

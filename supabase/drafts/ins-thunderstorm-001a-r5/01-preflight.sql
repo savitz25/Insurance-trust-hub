@@ -1,5 +1,6 @@
 -- INS-THUNDERSTORM-001A-R5 preflight
 -- Status: NOT APPLIED. NOT AUTHORIZED. Read-only selects. No schema change. No row writes.
+-- Run 00-production-census.sql first when the function does not exist yet.
 -- Run this file after 02-ddl.sql has created public.r5_discovery_class.
 -- The function is the same classifier the backfill calls. These joins are the same
 -- published-provider grain: public.providers through the state promotion bridge.
@@ -20,7 +21,7 @@
 -- Title eligibility is Title Agency only. Title Direct Operations is excluded, not title.
 -- Nevada title eligibility is Resident Title Agency and Non-Resident Title Agency only.
 -- Non-Resident Title Plant is excluded, not title.
--- Policy version: ins-thunderstorm-001a-r5.1
+-- Policy version: ins-thunderstorm-001a-r5.2
 --
 -- Expected membership counts. This file does not compute a live delta and does not force them.
 -- Florida agency memberships: 58638

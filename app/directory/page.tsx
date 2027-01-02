@@ -238,6 +238,7 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
   const browsingMs = state === 'MS';
   const browsingFl = state === 'FL';
   const browsingAllVerified = !state;
+  const neutralProducerBrowse = state.toUpperCase() === 'MS' || state.toUpperCase() === 'VT';
 
   const filterParams: Record<string, string> = {};
   if (query) filterParams.q = query;
@@ -270,7 +271,9 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
   return (
     <div className="container mx-auto px-4 py-10 md:py-14">
       <div className="max-w-3xl mb-10">
-        <h1 className="section-heading">Insurance agency directory</h1>
+        <h1 className="section-heading">
+          {neutralProducerBrowse ? 'Insurance producer entity directory' : 'Insurance agency directory'}
+        </h1>
         <NetworkBelongingLine align="left" className="mt-2" />
         <p className="mt-3 text-muted-foreground leading-relaxed">
           {zipGeo
@@ -299,12 +302,12 @@ export default async function DirectoryPage({ searchParams }: DirectoryPageProps
         ) : null}
         <p className="mt-2 text-sm text-muted-foreground">
           <Link href="/my-insurance" className="font-semibold text-primary underline-offset-2 hover:underline">
-            Save agencies to My Insurance
+            {neutralProducerBrowse ? 'Save producer entities to My Insurance' : 'Save agencies to My Insurance'}
           </Link>{' '}
           to build a research shortlist (guest-saved on this device).
         </p>
         <p className="mt-2 text-sm text-muted-foreground">
-          Licensed agency not shown?{' '}
+          {neutralProducerBrowse ? 'Licensed producer entity not shown?' : 'Licensed agency not shown?'}{' '}
           <Link href="/claim-listing" className="font-semibold text-primary underline-offset-2 hover:underline">
             Request a listing
           </Link>

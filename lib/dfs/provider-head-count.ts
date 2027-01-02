@@ -17,7 +17,10 @@ import {
 import { captureProviderStatementTimeout } from '@/lib/observability/sentry';
 import { headCountTimeoutError, PROVIDERS_STATEMENT_ROUTE } from '@/lib/observability/sentry-policy';
 import { DISCOVERY_POLICY_VERSION } from '@/lib/national/classification/discovery-policy';
-import { APPROVED_MEMBERSHIP_JURISDICTIONS } from '@/lib/national/classification/discovery-projection-gate';
+import {
+  APPROVED_MEMBERSHIP_JURISDICTIONS,
+  browseDiscoveryClass,
+} from '@/lib/national/classification/discovery-projection-gate';
 import { discoveryMembershipDirectoryReady } from '@/lib/national/classification/discovery-projection-read';
 
 const COUNT_TTL_MS = COUNT_FRESH_MS;
@@ -78,7 +81,7 @@ async function queryMembershipStructuredCount(
     .eq('verified', true)
     .contains('states_licensed', [state])
     .eq('provider_discovery_membership.jurisdiction', state)
-    .eq('provider_discovery_membership.discovery_class', 'agency')
+    .eq('provider_discovery_membership.discovery_class', browseDiscoveryClass(state))
     .eq('provider_discovery_membership.policy_version', DISCOVERY_POLICY_VERSION)
     .or(structuredIdCountFilter(idsCsv.split(','), field));
   rejectProviderCount(error, count, opened.proxyStatus());
@@ -124,7 +127,7 @@ async function queryMembershipStateCount(state: string): Promise<CachedCount> {
     .from('provider_discovery_membership')
     .select('provider_id, providers!inner(verified)', { count: 'exact', head: true })
     .eq('jurisdiction', state)
-    .eq('discovery_class', 'agency')
+    .eq('discovery_class', browseDiscoveryClass(state))
     .eq('policy_version', DISCOVERY_POLICY_VERSION)
     .eq('providers.verified', true);
   rejectProviderCount(error, count, opened.proxyStatus());

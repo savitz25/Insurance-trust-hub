@@ -12,9 +12,11 @@ import {
   type DiscoveryProjection,
   assessMembershipProjection,
   discoveryProjectionActive,
+  projectionStatusAuthorizesActivation,
 } from './discovery-projection-gate';
 import {
   applyApprovedManualMemberships,
+  isProviderGrainHold,
   type ManualDiscoveryMembership,
 } from './manual-exceptions';
 
@@ -39,9 +41,9 @@ export function clearDiscoveryProjectionReadinessCache(): void {
 }
 
 /**
- * True only when the flag is authorized and the one-row projection status
- * says this policy version finished backfill. Any error or mismatch stays false
- * so directory, hub, count, navigation, and Ask reads keep the existing predicate.
+ * True only when the flag is authorized and backfill, count verification,
+ * access, and refresh have all stamped this policy version. Backfill alone
+ * stays false. Any error or missing stamp keeps the existing predicate.
  */
 export async function discoveryMembershipDirectoryReady(): Promise<boolean> {
   if (!discoveryProjectionActive()) return false;
@@ -53,14 +55,12 @@ export async function discoveryMembershipDirectoryReady(): Promise<boolean> {
     if (supabase) {
       const { data, error } = await supabase
         .from('provider_discovery_projection_status')
-        .select('policy_version, backfill_completed_at')
+        .select(
+          'policy_version, backfill_completed_at, counts_verified_at, access_granted_at, refresh_installed_at'
+        )
         .eq('id', 1)
         .maybeSingle();
-      ready = Boolean(
-        !error &&
-          data?.backfill_completed_at &&
-          data.policy_version === DISCOVERY_POLICY_VERSION
-      );
+      ready = !error && projectionStatusAuthorizesActivation(data);
     }
   } catch {
     ready = false;
@@ -74,6 +74,9 @@ export async function loadProfileDiscoveryProjection(
   expectedJurisdictions?: readonly string[] | null
 ): Promise<DiscoveryProjection | null> {
   if (!discoveryProjectionActive()) return null;
+  if (!(await discoveryMembershipDirectoryReady())) {
+    return { status: 'inactive', indexable: true };
+  }
   try {
     const supabase = createPublicClient();
     if (!supabase) return { status: 'failed', indexable: true };
@@ -101,6 +104,9 @@ export async function loadProfileDiscoveryProjection(
       });
     }
     const applied = applyApprovedManualMemberships(providerId, memberships);
+    if (isProviderGrainHold(providerId) && applied.length === 0) {
+      return { status: 'ready', indexable: false };
+    }
     const stamped = applied.map((row) => {
       const stored = memberships.find((item) => item.jurisdiction === row.jurisdiction);
       return {

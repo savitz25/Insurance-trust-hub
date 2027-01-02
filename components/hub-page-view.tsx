@@ -239,6 +239,7 @@ export function HubPageView({
     isVermontHub ||
     isMassachusettsHub ||
     isMississippiHub;
+  const neutralProducerHub = isMississippiHub || isVermontHub;
   const regulatorLabel = getRegulatorLabel(hub.stateCode);
   const healthFromDb = dbProviders.filter((p) =>
     p.insurance_types?.includes('health')
@@ -348,7 +349,9 @@ export function HubPageView({
           <h1 className="text-3xl md:text-5xl font-bold max-w-4xl mx-auto">
             {verifiedCount > 0 && cluster
               ? cluster.h1
-              : `Research insurance agencies in ${hub.shortName}`}
+              : neutralProducerHub
+                ? `Research insurance producer entities in ${hub.shortName}`
+                : `Research insurance agencies in ${hub.shortName}`}
           </h1>
           <p className="mt-2 text-lg text-primary-foreground/80">
             {`Verified ${regulatorLabel} research listings for ${hub.localDescriptor}`}
@@ -366,14 +369,18 @@ export function HubPageView({
           {isReadyCount(count) && count.value > 0 ? (
             <p className="mt-2 text-xs text-primary-foreground/60 max-w-2xl mx-auto">
               {count.stale
-                ? `Showing ${showingCount.toLocaleString()} of ${count.value.toLocaleString()} verified agencies on this page, as of ${formatCountAsOf(count.asOf)}.`
+                ? `Showing ${showingCount.toLocaleString()} of ${count.value.toLocaleString()} verified ${neutralProducerHub ? 'insurance producer entities' : 'agencies'} on this page, as of ${formatCountAsOf(count.asOf)}.`
                 : isCapped
-                  ? `Showing ${showingCount.toLocaleString()} of ${count.value.toLocaleString()} verified agencies on this page (page ${inventoryPage}${
+                  ? `Showing ${showingCount.toLocaleString()} of ${count.value.toLocaleString()} verified ${neutralProducerHub ? 'insurance producer entities' : 'agencies'} on this page (page ${inventoryPage}${
                       inventoryTotalPages > 1 ? ` of ${inventoryTotalPages}` : ''
                     }, ${pageSize} per page).`
-                  : `${count.value.toLocaleString()} verified agenc${
-                      count.value === 1 ? 'y' : 'ies'
-                    }.`}
+                  : neutralProducerHub
+                    ? `${count.value.toLocaleString()} verified insurance producer entit${
+                        count.value === 1 ? 'y' : 'ies'
+                      }.`
+                    : `${count.value.toLocaleString()} verified agenc${
+                        count.value === 1 ? 'y' : 'ies'
+                      }.`}
             </p>
           ) : null}
           {inventoryScope ? (
@@ -492,8 +499,11 @@ export function HubPageView({
                       <p className="text-sm font-semibold text-foreground">
                         {isReadyCount(count) ? (
                           <>
-                            {count.value.toLocaleString()} verified research agenc
-                            {count.value === 1 ? 'y' : 'ies'} in this market
+                            {count.value.toLocaleString()} verified{' '}
+                            {neutralProducerHub
+                              ? `insurance producer entit${count.value === 1 ? 'y' : 'ies'}`
+                              : `research agenc${count.value === 1 ? 'y' : 'ies'}`}{' '}
+                            in this market
                             {count.stale ? ` as of ${formatCountAsOf(count.asOf)}` : ''}
                           </>
                         ) : (
@@ -503,7 +513,8 @@ export function HubPageView({
                       {isCapped ? (
                         <p className="mt-1 text-sm text-muted-foreground">
                           Showing {showingCount.toLocaleString()} of{' '}
-                          {verifiedCount.toLocaleString()} verified agencies on this page
+                          {verifiedCount.toLocaleString()} verified{' '}
+                          {neutralProducerHub ? 'insurance producer entities' : 'agencies'} on this page
                           {pageSize ? ` (${pageSize} per page)` : ''}
                           {inventoryTotalPages > 1
                             ? ` · page ${inventoryPage} of ${inventoryTotalPages}`
@@ -514,9 +525,11 @@ export function HubPageView({
                       <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
                         Independent research only — re-check {regulatorLabel} before you enroll.
                         Counts are verified research listings only
-                        {isFirmOnlyHub
-                          ? '. Agency/business entities only; not a bulk individual agent list.'
-                          : '.'}
+                        {neutralProducerHub
+                          ? '. Insurance producer entities only. Not qualified general agencies and not a bulk individual producer list.'
+                          : isFirmOnlyHub
+                            ? '. Agency/business entities only; not a bulk individual agent list.'
+                            : '.'}
                       </p>
                     </div>
                     {verifiedCount > 0 &&
@@ -539,7 +552,10 @@ export function HubPageView({
                     {dbProviders.length === 0 && loaFilter !== 'all' ? (
                       <EmptyCoveragePanel
                         variant="filtered"
-                        title={emptyInventoryHeadline('agencies', `${hub.shortName} · this specialty`)}
+                        title={emptyInventoryHeadline(
+                          neutralProducerHub ? 'insurance producer entities' : 'agencies',
+                          `${hub.shortName} · this specialty`
+                        )}
                         description={emptyInventoryBody('filtered')}
                         placeLabel={hub.shortName}
                         primarySources={[
@@ -572,7 +588,10 @@ export function HubPageView({
                 ) : (
                   <EmptyCoveragePanel
                     variant="unmapped"
-                    title={emptyInventoryHeadline('agencies', hub.shortName)}
+                    title={emptyInventoryHeadline(
+                      neutralProducerHub ? 'insurance producer entities' : 'agencies',
+                      hub.shortName
+                    )}
                     description={emptyInventoryBody('unmapped')}
                     placeLabel={hub.shortName}
                     primarySources={[
@@ -600,7 +619,9 @@ export function HubPageView({
               </h2>
               <p className="text-sm text-muted-foreground mb-6">
                 {healthProviders.length > 0
-                  ? `Agencies that meet our public research standard (${regulatorLabel}–verified when listed). Medicare specialty is never inferred from ${regulatorLabel} alone.`
+                  ? neutralProducerHub
+                    ? `Insurance producer entities that meet our public research standard (${regulatorLabel}–verified when listed). Not qualified general agencies. Medicare specialty is never inferred from ${regulatorLabel} alone.`
+                    : `Agencies that meet our public research standard (${regulatorLabel}–verified when listed). Medicare specialty is never inferred from ${regulatorLabel} alone.`
                   : EMPTY_MARKET_COPY.health}
               </p>
               {healthProviders.length > 0 ? (
@@ -630,7 +651,9 @@ export function HubPageView({
             </section>
 
             <section>
-              <h2 className="text-2xl font-bold mb-2">Multi-line agencies</h2>
+              <h2 className="text-2xl font-bold mb-2">
+                {neutralProducerHub ? 'Other producer entity listings' : 'Multi-line agencies'}
+              </h2>
               <p className="text-sm text-muted-foreground mb-6">
                 {otherProviders.length > 0
                   ? `Verified research listings serving ${hub.msaName}`

@@ -13,6 +13,43 @@ export const DISCOVERY_PROJECTION_FLAG = 'INS_THUNDERSTORM_001A_DISCOVERY_PROJEC
 
 export const APPROVED_MEMBERSHIP_JURISDICTIONS = ['FL', 'TX', 'NV', 'OH', 'MS', 'VT'] as const;
 
+/** Mississippi and Vermont browse is neutral producer membership, not general-agency discovery. */
+export const NEUTRAL_PRODUCER_JURISDICTIONS = ['MS', 'VT'] as const;
+
+export function browseDiscoveryClass(
+  state: string | null | undefined
+): 'agency' | 'producer' {
+  const code = (state ?? '').trim().toUpperCase();
+  return (NEUTRAL_PRODUCER_JURISDICTIONS as readonly string[]).includes(code)
+    ? 'producer'
+    : 'agency';
+}
+
+export interface ProjectionStatusStamps {
+  policy_version?: string | null;
+  backfill_completed_at?: string | null;
+  counts_verified_at?: string | null;
+  access_granted_at?: string | null;
+  refresh_installed_at?: string | null;
+}
+
+/**
+ * Backfill alone cannot authorize directory, count, or robots activation.
+ * Verification, access, and refresh each have to stamp the status row.
+ */
+export function projectionStatusAuthorizesActivation(
+  row: ProjectionStatusStamps | null | undefined
+): boolean {
+  return Boolean(
+    row &&
+      row.policy_version === DISCOVERY_POLICY_VERSION &&
+      row.backfill_completed_at &&
+      row.counts_verified_at &&
+      row.access_granted_at &&
+      row.refresh_installed_at
+  );
+}
+
 export type DiscoveryProjectionStatus =
   | 'absent'
   | 'ready'

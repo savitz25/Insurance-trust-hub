@@ -128,7 +128,7 @@ BEGIN
   )
   VALUES (
     p_provider_id, p_jurisdiction, class_text, evidence,
-    coalesce(numbers, ARRAY[]::text[]), source_table, source_id, 'ins-thunderstorm-001a-r5.1'
+    coalesce(numbers, ARRAY[]::text[]), source_table, source_id, 'ins-thunderstorm-001a-r5.2'
   )
   ON CONFLICT (provider_id, jurisdiction) DO UPDATE
   SET discovery_class = EXCLUDED.discovery_class,
@@ -306,3 +306,12 @@ CREATE TRIGGER r5_refresh_vt_producer
 CREATE TRIGGER r5_refresh_vt_promotion
   AFTER INSERT OR DELETE OR UPDATE OF provider_id, producer_id ON public.vt_provider_promotions
   FOR EACH ROW EXECUTE FUNCTION public.r5_refresh_source_row();
+
+-- Stamp refresh only after backfill, count verification, and access.
+UPDATE public.provider_discovery_projection_status
+SET refresh_installed_at = now()
+WHERE id = 1
+  AND policy_version = 'ins-thunderstorm-001a-r5.2'
+  AND backfill_completed_at IS NOT NULL
+  AND counts_verified_at IS NOT NULL
+  AND access_granted_at IS NOT NULL;

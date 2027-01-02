@@ -3,7 +3,9 @@
 -- Run only after 06-verify-counts.sql passes and before the feature flag is considered.
 -- Least privilege: column SELECT for anon and authenticated on the membership
 -- columns the application reads. The source row id and folded license numbers
--- stay with the table owner. No INSERT, UPDATE, DELETE, or TRUNCATE.
+-- stay with the table owner. No INSERT, DELETE, or TRUNCATE grant, and no
+-- privilege grant for row changes. The last statement stamps access_granted_at.
+-- It does not change provider rows.
 -- The backfill cursor and the classifier functions stay revoked from PUBLIC,
 -- anon, and authenticated. The table owner runs the backfill.
 -- RLS stays forced. A denied or failed read stays not-ready in the application.
@@ -62,3 +64,11 @@ CREATE POLICY provider_discovery_projection_status_read
 REVOKE ALL ON TABLE public.provider_discovery_backfill_cursor FROM PUBLIC;
 REVOKE ALL ON TABLE public.provider_discovery_backfill_cursor FROM anon;
 REVOKE ALL ON TABLE public.provider_discovery_backfill_cursor FROM authenticated;
+
+-- Stamp access only after backfill and count verification. This does not stamp refresh.
+UPDATE public.provider_discovery_projection_status
+SET access_granted_at = now()
+WHERE id = 1
+  AND policy_version = 'ins-thunderstorm-001a-r5.2'
+  AND backfill_completed_at IS NOT NULL
+  AND counts_verified_at IS NOT NULL;
