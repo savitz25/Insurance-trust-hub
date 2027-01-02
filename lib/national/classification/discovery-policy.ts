@@ -24,7 +24,7 @@ import { classifyFlDfsTycl } from '../fl-dfs-tycl';
  * This is not CLASSIFICATION_REGISTRY_VERSION.
  * Directory-result caching stays disabled. Do not copy B5 state-browse-cache.
  */
-export const DISCOVERY_POLICY_VERSION = 'ins-thunderstorm-001a-r4.1';
+export const DISCOVERY_POLICY_VERSION = 'ins-thunderstorm-001a-r5.1';
 
 /**
  * Approved membership population from the reviewed census.
@@ -475,10 +475,14 @@ function classifyNevada(
   const norms = nevadaLicenseTokens(licenseTypes, qualifications).map(normalizeClassToken).filter(Boolean);
   if (norms.some((token) => NV_TITLE.has(token))) return 'title';
   const producer = norms.filter((token) => token.includes('PRODUCER FIRM'));
+  const nonResidentText = (token: string) =>
+    token.includes('NON-RESIDENT') || token.includes('NONRESIDENT') || token.includes('NON RESIDENT');
   const residentFirm =
-    producer.some((token) => token === 'RESIDENT PRODUCER FIRM' || token.startsWith('RESIDENT ')) ||
-    (residency === 'resident' &&
-      producer.some((token) => !token.includes('NON-RESIDENT') && !token.includes('NONRESIDENT')));
+    producer.some(
+      (token) =>
+        (token === 'RESIDENT PRODUCER FIRM' || token.startsWith('RESIDENT ')) && !nonResidentText(token)
+    ) ||
+    (residency === 'resident' && producer.some((token) => !nonResidentText(token)));
   if (residentFirm) return 'agency';
   const knownNonCore = norms.some(
     (token) =>
@@ -501,7 +505,7 @@ function classifyNevada(
   );
   if (knownNonCore) return 'excluded';
   const nonResidentFirm =
-    producer.some((token) => token.includes('NON-RESIDENT') || token.includes('NONRESIDENT')) ||
+    producer.some((token) => nonResidentText(token)) ||
     (residency === 'non_resident' && producer.length > 0 && !residentFirm);
 
   if (nonResidentFirm) {

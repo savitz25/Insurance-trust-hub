@@ -12,6 +12,12 @@
 import type { Provider } from '@/types/provider';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { createPublicClient } from '@/lib/supabase/public';
+import { APPROVED_MEMBERSHIP_JURISDICTIONS } from '@/lib/national/classification/discovery-projection-gate';
+import { DISCOVERY_POLICY_VERSION } from '@/lib/national/classification/discovery-policy';
+import {
+  clearDiscoveryProjectionReadinessCache,
+  discoveryMembershipDirectoryReady,
+} from '@/lib/national/classification/discovery-projection-read';
 import { mapRowToProvider } from '@/lib/providers/map-db-provider';
 import type { Provider as DbProvider } from '@/types/supabase';
 import {
@@ -108,6 +114,48 @@ function observeProvidersPage<T extends { error: unknown }>(result: T): T {
     queryKind: 'page',
   });
   return result;
+}
+
+type HubClient = NonNullable<ReturnType<typeof createPublicClient>>;
+
+function legacyHubQuery(supabase: HubClient, state: string) {
+  return supabase
+    .from('providers')
+    .select('*')
+    .eq('verified', true)
+    .contains('states_licensed', [state]);
+}
+
+type LegacyHubQuery = ReturnType<typeof legacyHubQuery>;
+
+function hubQuery(supabase: HubClient, state: string, useMembership: boolean): LegacyHubQuery {
+  if (!useMembership) return legacyHubQuery(supabase, state);
+  return supabase
+    .from('providers')
+    .select('*, provider_discovery_membership!inner(discovery_class, jurisdiction)')
+    .eq('verified', true)
+    .contains('states_licensed', [state])
+    .eq('provider_discovery_membership.discovery_class', 'agency')
+    .eq('provider_discovery_membership.jurisdiction', state)
+    .eq('provider_discovery_membership.policy_version', DISCOVERY_POLICY_VERSION) as unknown as LegacyHubQuery;
+}
+
+async function readHubPage(
+  supabase: HubClient,
+  state: string,
+  finish: (query: LegacyHubQuery) => PromiseLike<{ data: unknown; error: unknown }>
+): Promise<{ data: Array<Record<string, unknown>> | null; error: unknown }> {
+  const useMembership =
+    (APPROVED_MEMBERSHIP_JURISDICTIONS as readonly string[]).includes(state) &&
+    (await discoveryMembershipDirectoryReady());
+  const normalize = (result: { data: unknown; error: unknown }) => ({
+    error: result.error,
+    data: Array.isArray(result.data) ? (result.data as Array<Record<string, unknown>>) : null,
+  });
+  const first = normalize(observeProvidersPage(await finish(hubQuery(supabase, state, useMembership))));
+  if (!useMembership || !first.error) return first;
+  clearDiscoveryProjectionReadinessCache();
+  return normalize(observeProvidersPage(await finish(hubQuery(supabase, state, false))));
 }
 
 /** In-memory Phase 1 + geo confirmation (guards SQL overmatch). */
@@ -300,11 +348,7 @@ async function getTxHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['TX'])
+    const { data, error } = await readHubPage(supabase, 'TX', (query) => query
       .or(or)
       .order('name', { ascending: true }).order('id', { ascending: true })
       .range(from, to));
@@ -354,11 +398,7 @@ async function getNjHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['NJ'])
+    const { data, error } = await readHubPage(supabase, 'NJ', (query) => query
       .or(or)
       .order('name', { ascending: true }).order('id', { ascending: true })
       .range(from, to));
@@ -408,11 +448,7 @@ async function getOhHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['OH'])
+    const { data, error } = await readHubPage(supabase, 'OH', (query) => query
       .or(or)
       .order('name', { ascending: true }).order('id', { ascending: true })
       .range(from, to));
@@ -462,11 +498,7 @@ async function getNcHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['NC'])
+    const { data, error } = await readHubPage(supabase, 'NC', (query) => query
       .or(or)
       .order('name', { ascending: true }).order('id', { ascending: true })
       .range(from, to));
@@ -516,11 +548,7 @@ async function getNvHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['NV'])
+    const { data, error } = await readHubPage(supabase, 'NV', (query) => query
       .or(or)
       .order('name', { ascending: true }).order('id', { ascending: true })
       .range(from, to));
@@ -570,11 +598,7 @@ async function getMsHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['MS'])
+    const { data, error } = await readHubPage(supabase, 'MS', (query) => query
       .or(or)
       .order('name', { ascending: true }).order('id', { ascending: true })
       .range(from, to));
@@ -624,11 +648,7 @@ async function getMaHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['MA'])
+    const { data, error } = await readHubPage(supabase, 'MA', (query) => query
       .or(or)
       .order('name', { ascending: true }).order('id', { ascending: true })
       .range(from, to));
@@ -678,11 +698,7 @@ async function getVtHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['VT'])
+    const { data, error } = await readHubPage(supabase, 'VT', (query) => query
       .or(or)
       .order('name', { ascending: true }).order('id', { ascending: true })
       .range(from, to));
@@ -800,11 +816,7 @@ async function readFloridaHubInventory(
     const from = range.from;
     const to = range.to;
 
-    const { data, error } = observeProvidersPage(await supabase
-      .from('providers')
-      .select('*')
-      .eq('verified', true)
-      .contains('states_licensed', ['FL'])
+    const { data, error } = await readHubPage(supabase, 'FL', (query) => query
       .or(or)
       .order('name', { ascending: true }).order('id', { ascending: true })
       .range(from, to));

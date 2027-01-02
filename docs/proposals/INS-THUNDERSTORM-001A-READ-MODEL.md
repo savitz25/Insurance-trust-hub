@@ -1,10 +1,10 @@
-# INS-THUNDERSTORM-001A-R4 read model
+# INS-THUNDERSTORM-001A-R5 read model
 
 Status: NOT AUTHORIZED. Proposal only. Do not execute the SQL in this document. Do not add a database migration. Do not backfill, merge, or deploy from this candidate. No production activation is authorized.
 
 The in-memory policy in `lib/national/classification/discovery-policy.ts` remains the eligibility rule until the membership projection is authorized. Live directory, hub, and count queries stay on the current Florida predicate while `INS_THUNDERSTORM_001A_DISCOVERY_PROJECTION` is unset. `expressibleGeneralAgencyOrClause` stays unused. Sitemap provider URLs stay empty.
 
-`DISCOVERY_POLICY_VERSION` is `ins-thunderstorm-001a-r4.1`. Head-count cache keys `provider-structured-head-count-v2` and `provider-state-head-count-v2` include it. B5 `stateDirectoryEligibilityPolicy` must append `discovery-policy:ins-thunderstorm-001a-r4.1` before that cache is released. Do not copy B5 `state-browse-cache.ts`. `STATE_DIRECTORY_CACHE_RELEASED` stays false. Directory-result caching stays disabled. Do not bump `CLASSIFICATION_REGISTRY_VERSION`. Do not add a JSON or to those counts. Do not raise `statement_timeout`.
+`DISCOVERY_POLICY_VERSION` is `ins-thunderstorm-001a-r5.1`. Head-count cache keys `provider-structured-head-count-v2` and `provider-state-head-count-v2` include it. `stateDirectoryEligibilityPolicy` appends `discovery-policy:ins-thunderstorm-001a-r5.1`. `STATE_DIRECTORY_CACHE_RELEASED` stays false. Directory-result caching stays disabled. Do not bump `CLASSIFICATION_REGISTRY_VERSION`. Do not add a JSON or to those counts. Do not raise `statement_timeout`.
 
 ## Robots gate
 
@@ -24,7 +24,7 @@ A public type of `Health` does not mean the business class failed, and it does n
 
 One global `providers.discovery_class` column cannot express a provider that is an agency in one state and a producer in another. The smallest valid projection is `public.provider_discovery_membership`, keyed by `provider_id` and `jurisdiction`. NULL and absent rows mean not projected. They do not mean held.
 
-Executable files, all NOT APPLIED, are under `supabase/drafts/ins-thunderstorm-001a-r4/`. Do not add a migration from this candidate.
+Executable files, all NOT APPLIED, are under `supabase/drafts/ins-thunderstorm-001a-r5/`. The R4 drafts stay in the tree as the frozen audit input. Do not add a migration from this candidate.
 
 Membership classes are `agency`, `title`, `excluded`, `held`, `unresolved`, and `producer`. Positive `held` and positive `excluded` may noindex only after the flag is authorized and every membership for that provider is held or excluded. One `agency`, `title`, `producer`, or `unresolved` membership keeps the profile index-eligible. `unresolved` uses WebPage structured data and does not use InsuranceAgency.
 

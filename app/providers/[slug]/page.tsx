@@ -135,7 +135,9 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
     const trust = resolveProviderTrustState(provider);
     const verified = canShowAsVerified(trust);
     const projectionActive = discoveryProjectionActive();
-    const projection = projectionActive ? await loadProfileDiscoveryProjection(provider.id) : null;
+    const projection = projectionActive
+      ? await loadProfileDiscoveryProjection(provider.id, provider.states_licensed)
+      : null;
     const og = verified
       ? shareRouteOgImage(
           `/providers/${slug}`,

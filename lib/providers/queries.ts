@@ -27,11 +27,21 @@ import {
 import {
   applyConsumerDiscoveryLicenseFilter,
   exactLicenseSearchOrClause,
+  exactNameSearchText,
   publicAdjusterMatchOrClause,
   queryIsExactLicenseLookup,
 } from '@/lib/directory/discovery-license-filter';
 import { boundPlannedDirectoryTotal } from './planned-directory-total';
-import { discoveryProjectionActive } from '@/lib/national/classification/discovery-projection-gate';
+import { DISCOVERY_POLICY_VERSION } from '@/lib/national/classification/discovery-policy';
+import {
+  APPROVED_MEMBERSHIP_JURISDICTIONS,
+  directoryUsesMembershipProjection,
+  discoveryProjectionActive,
+} from '@/lib/national/classification/discovery-projection-gate';
+import {
+  clearDiscoveryProjectionReadinessCache,
+  discoveryMembershipDirectoryReady,
+} from '@/lib/national/classification/discovery-projection-read';
 
 /**
  * Phase 1 — public directory returns verified TrustState only.
@@ -75,25 +85,42 @@ export async function getProviders(
     const nameQuery =
       filters.query && !looksLikeZip(filters.query) ? filters.query.trim() : '';
     const exactLicense = Boolean(nameQuery && queryIsExactLicenseLookup(nameQuery));
-    // Flag off keeps select('*') and the Florida license predicate.
-    // The membership filter is applied here, before range(), only when the
-    // projection flag is exactly `authorized`. Exact license lookup does not
+    const exactName = nameQuery && !exactLicense ? exactNameSearchText(nameQuery) : null;
+    // Flag off, a failed status read, or a stale projection keeps select('*')
+    // and the Florida license predicate. Directory, hubs, counts, navigation,
+    // and Ask all enter through this function. The membership filter is
+    // applied here, before range(). Exact name and exact license do not
     // require an agency membership.
-    const membershipDiscovery = discoveryProjectionActive() && !exactLicense;
+    const projectionReady = await discoveryMembershipDirectoryReady();
+    // NJ, NC, and MA are outside the projection. They keep the existing predicate.
+    const approvedState =
+      !stateCode ||
+      (APPROVED_MEMBERSHIP_JURISDICTIONS as readonly string[]).includes(stateCode);
+    const membershipDiscovery =
+      approvedState &&
+      directoryUsesMembershipProjection({
+        flagAuthorized: discoveryProjectionActive(),
+        projectionReady,
+        exactIdentity: exactLicense || Boolean(exactName),
+      });
 
+    const offset = filters.offset ?? 0;
+    const limit = filters.limit ?? 24;
+    const buildQuery = (useMembership: boolean) => {
     let query = supabase
       .from('providers')
       .select('*', { count: 'planned' })
       .eq('verified', true);
 
-    if (membershipDiscovery) {
+    if (useMembership) {
       let projected = supabase
         .from('providers')
         .select('*, provider_discovery_membership!inner(discovery_class, jurisdiction)', {
           count: 'planned',
         })
         .eq('verified', true)
-        .eq('provider_discovery_membership.discovery_class', 'agency');
+        .eq('provider_discovery_membership.discovery_class', 'agency')
+        .eq('provider_discovery_membership.policy_version', DISCOVERY_POLICY_VERSION);
       if (stateCode && !filters.zip) {
         projected = projected.eq('provider_discovery_membership.jurisdiction', stateCode);
       }
@@ -122,7 +149,9 @@ export async function getProviders(
     } else if (filters.specialty) {
       query = query.contains('specialties', [filters.specialty]);
     }
-    if (nameQuery && !exactLicense) {
+    if (exactName) {
+      query = query.ilike('name', exactName);
+    } else if (nameQuery && !exactLicense) {
       const cityKey = recognizedDirectoryCityQuery(nameQuery);
       if (cityKey) {
         const cityColumn = directoryCityColumnValue(cityKey);
@@ -134,10 +163,10 @@ export async function getProviders(
       }
     }
     if (exactLicense) {
-      // Held and excluded rows stay reachable by exact license. Every stored
-      // license_number is eligible; containment is not limited to licenses[0].
+      // Held, excluded, title, and producer rows stay reachable by exact license.
+      // jsonb containment matches every stored license_number. It is not licenses[0].
       query = query.or(exactLicenseSearchOrClause(nameQuery));
-    } else if (!membershipDiscovery) {
+    } else if (!useMembership && !exactName) {
       query = applyConsumerDiscoveryLicenseFilter(query, {
         allowAdjusting: filters.specialty === 'Public Adjuster',
       });
@@ -160,12 +189,19 @@ export async function getProviders(
     } else {
       query = query.order('name', { ascending: true }).order('id', { ascending: true });
     }
-    const offset = filters.offset ?? 0;
-    const limit = filters.limit ?? 24;
-    // Exact page range — over-fetch would skip/duplicate rows across pages
+    // Exact page range — over-fetch would skip/duplicate rows across pages.
+    // Classification is already applied above, before this range.
     query = query.range(offset, offset + Math.max(limit, 1) - 1);
+    return query;
+    };
 
-    const { data, error, count } = await query;
+    let activeQuery = buildQuery(membershipDiscovery);
+    let { data, error, count } = await activeQuery;
+    if (membershipDiscovery && error) {
+      clearDiscoveryProjectionReadinessCache();
+      activeQuery = buildQuery(false);
+      ({ data, error, count } = await activeQuery);
+    }
 
     if (error || !data) {
       captureProviderStatementTimeout(error, {

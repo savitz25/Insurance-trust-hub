@@ -227,6 +227,24 @@ export type Database = {
           },
         ];
       };
+      provider_discovery_projection_status: {
+        Row: {
+          id: number;
+          policy_version: string;
+          backfill_completed_at: string | null;
+        };
+        Insert: {
+          id: number;
+          policy_version: string;
+          backfill_completed_at?: string | null;
+        };
+        Update: {
+          id?: number;
+          policy_version?: string;
+          backfill_completed_at?: string | null;
+        };
+        Relationships: [];
+      };
       reviews: {
         Row: {
           id: string;

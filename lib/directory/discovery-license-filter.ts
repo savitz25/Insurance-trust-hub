@@ -155,6 +155,29 @@ export function queryIsExactLicenseLookup(query: string): boolean {
   return looksLikeExactLicense(query);
 }
 
+/**
+ * Exact name lookup. Quoted text, or an unquoted legal name with a stored
+ * suffix, skips the agency membership filter so held, excluded, title, and
+ * producer rows still resolve. Browse text keeps the discovery predicate.
+ */
+export function exactNameSearchText(query: string): string | null {
+  const trimmed = query.trim();
+  if (!trimmed || /[%_]/.test(trimmed)) return null;
+  const quoted = /^"([^"]+)"$/.exec(trimmed);
+  if (quoted) {
+    const name = quoted[1].trim();
+    if (!name || /[%_]/.test(name)) return null;
+    return name;
+  }
+  if (
+    trimmed.length >= 4 &&
+    /\b(LLC|L\.L\.C\.|INC\.?|LTD\.?|LLP|LP|CORP\.?|COMPANY)\b/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
 export function publicAdjusterMatchOrClause(): string {
   return [
     'specialties.cs.{"Public Adjuster"}',

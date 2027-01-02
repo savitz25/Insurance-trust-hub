@@ -74,12 +74,16 @@ export {
 
 export {
   DISCOVERY_PROJECTION_FLAG,
+  APPROVED_MEMBERSHIP_JURISDICTIONS,
+  assessMembershipProjection,
+  directoryUsesMembershipProjection,
   discoveryProjectionActive,
   discoveryRobotsNoIndex,
   membershipKeepsProfileIndexable,
   projectionFromMemberships,
   type DiscoveryProjection,
   type DiscoveryProjectionStatus,
+  type MembershipAssessmentRow,
 } from './discovery-projection-gate';
 
 export {
