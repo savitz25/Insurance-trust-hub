@@ -27,6 +27,12 @@ import {
 } from '@/lib/ms/qualifications';
 import { cityDisplay, slugifyMsProducer } from '@/lib/ms/normalize';
 import type { LoaCapability } from '@/lib/dfs/loa';
+import {
+  decideDiscovery,
+  discoverySafeCategories,
+  discoverySafeSpecialties,
+} from '@/lib/national/classification/discovery-policy';
+import { sourceLicenseEntries } from '@/lib/national/classification/promotion-guard';
 
 export type MsProducerRow = {
   id: string;
@@ -167,8 +173,22 @@ export function evaluateMsPromotionEligibility(
     ...types,
     ...(producer.qualifications ?? []),
   ]);
-  const categories = msCapabilitiesToInsuranceTypes(caps);
-  const specialties = msCapabilitiesToSpecialties(caps);
+  const discovery = decideDiscovery({
+    jurisdiction: 'MS',
+    licenseTypes: types,
+    qualifications: producer.qualifications,
+  });
+  const explicitQualifications = producer.qualifications ?? [];
+  const categories = discoverySafeCategories(
+    discovery,
+    msCapabilitiesToInsuranceTypes(caps),
+    explicitQualifications
+  );
+  const specialties = discoverySafeSpecialties(
+    discovery,
+    msCapabilitiesToSpecialties(caps),
+    explicitQualifications
+  );
   const name = producer.display_name || producer.legal_name;
   const city = cityDisplay(producer.city) || producer.city || '';
   const county = producer.county && producer.county !== 'United States'
@@ -176,7 +196,9 @@ export function evaluateMsPromotionEligibility(
     : market.primaryCounty;
 
   const short = [
-    `Mississippi Insurance Department–licensed agency`,
+    discovery.generalAgencyDiscovery
+      ? 'Mississippi Insurance Department–licensed agency'
+      : 'Mississippi producer license on record',
     city ? `in ${city}` : null,
     '— verified research listing. Re-check license status on official MID tools.',
   ]
@@ -195,20 +217,15 @@ export function evaluateMsPromotionEligibility(
     .join(' ');
 
   const license_info: LicenseInfo = {
-    licenses: [
-      {
-        state: 'MS',
-        license_number: producer.license_number,
-        type: types[0] || 'Insurance Producer Entity',
-        verification_url: MS_MID_LOOKUP_URL,
-        source: MS_MID_REGULATOR,
-        checkedAt,
-        method: 'automated',
-        notes: `Imported from ${MS_MID_HOME_URL} entity licensing search; identity match accepted for promotion.`,
-        status: 'verified',
-        identityMatchAccepted: true,
-      },
-    ],
+    licenses: sourceLicenseEntries({
+      state: 'MS',
+      licenseNumber: producer.license_number,
+      licenseTypes: types,
+      verificationUrl: MS_MID_LOOKUP_URL,
+      source: MS_MID_REGULATOR,
+      checkedAt,
+      notes: `Imported from ${MS_MID_HOME_URL} entity licensing search; identity match accepted for promotion.`,
+    }),
     audit: [
       {
         at: checkedAt,

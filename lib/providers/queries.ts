@@ -26,8 +26,17 @@ import {
 } from '@/lib/directory/city-query';
 import {
   applyConsumerDiscoveryLicenseFilter,
+  exactLicenseSearchOrClause,
   publicAdjusterMatchOrClause,
+  queryIsExactLicenseLookup,
 } from '@/lib/directory/discovery-license-filter';
+import {
+  applyDiscoveryClass,
+  directoryClasses,
+  discoverySelect,
+  readWithDiscoverySource,
+  type DiscoverySourceMode,
+} from '@/lib/directory/discovery-class-source';
 import { boundPlannedDirectoryTotal } from './planned-directory-total';
 
 /**
@@ -67,76 +76,115 @@ export async function getProviders(
     // Every directory read uses a planned count. An exact count of the ZIP jsonb
     // equality, a licensed-state scan, a name ILIKE, or a county predicate is the
     // statement that hits SQLSTATE 57014 and surfaces as a providers 5xx.
-    let query = supabase
-      .from('providers')
-      .select('*', { count: 'planned' })
-      .eq('verified', true);
-
     const stateCode = filters.state?.trim().toUpperCase();
     // Never treat a ZIP as a name/description ILIKE.
     const nameQuery =
       filters.query && !looksLikeZip(filters.query) ? filters.query.trim() : '';
 
-    if (filters.zip) {
-      query = applyDirectoryZipScope(query, filters.zip);
-    }
-    if (stateCode && !filters.zip) {
-      query = query.contains('states_licensed', [stateCode]);
-    }
-    if (launchCounty) {
-      query = query.or(providerApiCountyFilter(launchCounty));
-    }
-    // Phase 11A: no-state browse is all verified research (FL/TX/OH first-class).
-    if (filters.city) {
-      query = query.contains('cities', [filters.city]);
-    }
-    if (filters.minRating) query = query.gte('rating', filters.minRating);
-    if (filters.insuranceType && !filters.insuranceType.includes(',')) {
-      query = query.contains('categories', [filters.insuranceType]);
-    }
-    if (filters.specialty === 'Public Adjuster') {
-      query = query.or(publicAdjusterMatchOrClause());
-    } else if (filters.specialty) {
-      query = query.contains('specialties', [filters.specialty]);
-    }
-    if (nameQuery) {
-      const cityKey = recognizedDirectoryCityQuery(nameQuery);
-      if (cityKey) {
-        const cityColumn = directoryCityColumnValue(cityKey);
-        query = query.or(
-          `name.ilike.%${nameQuery}%,description.ilike.%${nameQuery}%,cities.cs.{"${cityColumn}"}`
-        );
-      } else {
-        query = query.or(`name.ilike.%${nameQuery}%,description.ilike.%${nameQuery}%`);
-      }
-    }
-    query = applyConsumerDiscoveryLicenseFilter(query, {
-      allowAdjusting: filters.specialty === 'Public Adjuster',
+    const exactLicense = Boolean(nameQuery && queryIsExactLicenseLookup(nameQuery));
+    const cityKey = nameQuery && !exactLicense ? recognizedDirectoryCityQuery(nameQuery) : null;
+    const classes = directoryClasses({
+      hasPlace: Boolean(stateCode || filters.zip || filters.city || launchCounty || cityKey),
+      isNameSearch: Boolean(nameQuery && !cityKey),
+      isExactLicense: exactLicense,
+      specialty: filters.specialty,
     });
-    // Research convenience only — not a quality rank
-    if (filters.hasAppointmentSnapshot) {
-      query = query.not('contact->appointment_snapshot', 'is', null);
-    }
-
-    if (filters.sort === 'rating') {
-      query = query
-        .order('rating', { ascending: false })
-        .order('name', { ascending: true })
-        .order('id', { ascending: true });
-    } else if (filters.sort === 'reviews') {
-      query = query
-        .order('review_count', { ascending: false })
-        .order('name', { ascending: true })
-        .order('id', { ascending: true });
-    } else {
-      query = query.order('name', { ascending: true }).order('id', { ascending: true });
-    }
     const offset = filters.offset ?? 0;
     const limit = filters.limit ?? 24;
-    // Exact page range — over-fetch would skip/duplicate rows across pages
-    query = query.range(offset, offset + Math.max(limit, 1) - 1);
 
-    const { data, error, count } = await query;
+    const runPage = (mode: DiscoverySourceMode, exactName = false) => {
+      // Class and state filter before count and range, so the total and the page agree.
+      const listed = mode === 'class' && !exactName ? classes : null;
+      let query = supabase
+        .from('providers')
+        .select(listed ? discoverySelect('*', 'inner') : '*', { count: 'planned' })
+        .eq('verified', true);
+
+      if (filters.zip) {
+        query = applyDirectoryZipScope(query, filters.zip);
+      }
+      if (listed) {
+        query = applyDiscoveryClass(query, listed, filters.zip ? null : stateCode);
+      } else if (stateCode && !filters.zip) {
+        query = query.contains('states_licensed', [stateCode]);
+      }
+      if (launchCounty) {
+        query = query.or(providerApiCountyFilter(launchCounty));
+      }
+      // Phase 11A: no-state browse is all verified research (FL/TX/OH first-class).
+      if (filters.city) {
+        query = query.contains('cities', [filters.city]);
+      }
+      if (filters.minRating) query = query.gte('rating', filters.minRating);
+      if (filters.insuranceType && !filters.insuranceType.includes(',')) {
+        query = query.contains('categories', [filters.insuranceType]);
+      }
+      if (filters.specialty === 'Public Adjuster') {
+        query = query.or(publicAdjusterMatchOrClause());
+      } else if (filters.specialty) {
+        query = query.contains('specialties', [filters.specialty]);
+      }
+      if (exactName) {
+        query = query.ilike('name', nameQuery.replace(/[\\%_]/g, '\\$&'));
+      } else if (nameQuery && !exactLicense) {
+        if (cityKey) {
+          const cityColumn = directoryCityColumnValue(cityKey);
+          query = query.or(
+            `name.ilike.%${nameQuery}%,description.ilike.%${nameQuery}%,cities.cs.{"${cityColumn}"}`
+          );
+        } else {
+          query = query.or(`name.ilike.%${nameQuery}%,description.ilike.%${nameQuery}%`);
+        }
+      }
+      if (exactLicense) {
+        // Held and excluded rows stay reachable by exact license. Every stored
+        // license_number is eligible; containment is not limited to licenses[0].
+        query = query.or(exactLicenseSearchOrClause(nameQuery));
+      } else if (!listed && !exactName) {
+        query = applyConsumerDiscoveryLicenseFilter(query, {
+          allowAdjusting: filters.specialty === 'Public Adjuster',
+        });
+      }
+      // Research convenience only — not a quality rank
+      if (filters.hasAppointmentSnapshot) {
+        query = query.not('contact->appointment_snapshot', 'is', null);
+      }
+
+      if (filters.sort === 'rating') {
+        query = query
+          .order('rating', { ascending: false })
+          .order('name', { ascending: true })
+          .order('id', { ascending: true });
+      } else if (filters.sort === 'reviews') {
+        query = query
+          .order('review_count', { ascending: false })
+          .order('name', { ascending: true })
+          .order('id', { ascending: true });
+      } else {
+        query = query.order('name', { ascending: true }).order('id', { ascending: true });
+      }
+      // Exact page range — over-fetch would skip/duplicate rows across pages
+      return query.range(offset, offset + Math.max(limit, 1) - 1);
+    };
+
+    let usedMode: DiscoverySourceMode = 'legacy';
+    let result = await readWithDiscoverySource(supabase, (mode) => {
+      usedMode = mode;
+      return runPage(mode);
+    });
+    if (
+      (usedMode as DiscoverySourceMode) === 'class' &&
+      classes &&
+      nameQuery &&
+      !cityKey &&
+      offset === 0 &&
+      !result.error &&
+      result.data?.length === 0
+    ) {
+      // Held and excluded rows stay reachable by their exact name.
+      result = await runPage('class', true);
+    }
+    const { data, error, count } = result;
 
     if (error || !data) {
       captureProviderStatementTimeout(error, {
@@ -194,11 +242,13 @@ export async function getProviderBySlug(slug: string): Promise<Provider | null> 
     const supabase = createPublicClient();
     if (!supabase) return null;
 
-    const { data, error } = await supabase
-      .from('providers')
-      .select('*')
-      .eq('slug', slug)
-      .maybeSingle();
+    const { data, error } = await readWithDiscoverySource(supabase, (mode) =>
+      supabase
+        .from('providers')
+        .select(mode === 'class' ? discoverySelect('*', 'left') : '*')
+        .eq('slug', slug)
+        .maybeSingle()
+    );
 
     if (error || !data) {
       return null;

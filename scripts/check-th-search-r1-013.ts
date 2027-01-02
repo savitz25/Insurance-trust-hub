@@ -554,29 +554,20 @@ async function main() {
         assert.equal(r.parsed.query.mode, "fail_closed");
         assert.equal(r.results.length, 0);
       });
-      // TH-DISCOVERY-RESET-001C: this fixture source has no NJ agency row, so the in-state
-      // broadened agency query legitimately returns zero rows -- but that must no longer mean zero
-      // providers on the first screen. The published Wave-1 legal-insurer cohort (real, national,
-      // always available -- the same data "exact NAIC uses legal insurer fixture only" above reads
-      // directly, since this wrapper passes no insurer fixture) is the strongest real broader
-      // inventory available, so it must appear immediately, explicitly labeled as broader/national
-      // and NOT specific to NJ or Monmouth County -- never implying it satisfies the unavailable
-      // local condition.
-      await test("insurer cohort with no broader in-state rows falls back to the real national Wave-1 cohort, not zero providers", async () => {
+      // INS-THUNDERSTORM-001A: a location-specific Ask must not be filled with
+      // unrelated national Wave-1 legal insurers. An empty local cohort stays empty.
+      await test("location-specific New Jersey Ask does not fill with unrelated national insurers", async () => {
         const r = await executeInsuranceAsk(
           "insurance company Monmouth County New Jersey",
         );
         assert.equal(r.parsed.query.entityClass, "insurer");
         assert.equal(r.parsed.query.jurisdiction?.state, "NJ");
-        assert.equal(r.coverageState, "PARTIAL");
-        assert.ok(r.results.length > 0, "provider cards must be visible on the first screen, not behind a second click");
-        assert.ok(r.results.every((c) => c.entityClass === "insurer"));
-        assert.match(r.results[0]?.whyMatched ?? "", /BROADER NATIONAL RESULT -- not specific to NJ/);
-        assert.match(
-          r.limitations.join(" "),
-          /NJ insurance-agency bulk credentials have not been acquired/,
+        assert.equal(
+          r.results.filter((card) => card.entityClass === "insurer").length,
+          0,
         );
-        assert.match(r.limitations.join(" "), /NOT specific to NJ or the requested county/);
+        assert.doesNotMatch(r.results.map((card) => card.whyMatched).join(" "), /BROADER NATIONAL RESULT/);
+        assert.doesNotMatch(r.limitations.join(" "), /NOT specific to NJ/);
       });
       // TH-DISCOVERY-RESET-001B: a structured legal_insurer cohort request with a resolved (non-
       // domicile) state used to hard-stonewall with a bare 422 before ever reaching listInsurers's

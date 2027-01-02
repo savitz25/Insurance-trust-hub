@@ -4,6 +4,7 @@ import { getProviderBySlug } from '@/lib/providers/queries';
 import { resolveProviderStateView, stateViewMetadataOptions } from '@/lib/providers/state-view';
 import { ProviderStateView } from '@/components/providers/provider-state-view';
 import { buildMetadata } from '@/lib/seo/metadata';
+import { decideProfileDiscovery } from '@/lib/national/classification/discovery-policy';
 
 interface ProviderStatePageProps {
   params: Promise<{ slug: string; state: string }>;
@@ -20,7 +21,7 @@ export async function generateMetadata({ params }: ProviderStatePageProps): Prom
     if (!provider || !options) {
       return { title: 'Provider Not Found', robots: { index: false, follow: true } };
     }
-    return buildMetadata(options);
+    return buildMetadata({ ...options, noIndex: !decideProfileDiscovery(provider).indexable });
   } catch {
     return { title: 'Provider Not Found', robots: { index: false, follow: true } };
   }

@@ -26,6 +26,12 @@ import {
 } from '@/lib/odi/qualifications';
 import { slugifyOdiProducer } from '@/lib/odi/normalize';
 import type { LoaCapability } from '@/lib/dfs/loa';
+import {
+  decideDiscovery,
+  discoverySafeCategories,
+  discoverySafeSpecialties,
+} from '@/lib/national/classification/discovery-policy';
+import { sourceLicenseEntries } from '@/lib/national/classification/promotion-guard';
 
 export type OdiProducerRow = {
   id: string;
@@ -166,14 +172,28 @@ export function evaluateOdiPromotionEligibility(
     ...(producer.license_types ?? []),
     ...(producer.qualifications ?? []),
   ]);
-  const categories = odiCapabilitiesToInsuranceTypes(caps);
-  const specialties = odiCapabilitiesToSpecialties(caps);
+  const discovery = decideDiscovery({
+    jurisdiction: 'OH',
+    licenseTypes: producer.license_types,
+    qualifications: producer.qualifications,
+  });
+  const explicitQualifications = producer.qualifications ?? [];
+  const categories = discoverySafeCategories(
+    discovery,
+    odiCapabilitiesToInsuranceTypes(caps),
+    explicitQualifications
+  );
+  const specialties = discoverySafeSpecialties(
+    discovery,
+    odiCapabilitiesToSpecialties(caps),
+    explicitQualifications
+  );
   const name = producer.display_name || producer.legal_name;
   const city = producer.city || '';
   const county = producer.county || market.primaryCounty;
 
   const short = [
-    `Ohio ODI–licensed agency`,
+    discovery.generalAgencyDiscovery ? 'Ohio ODI–licensed agency' : 'Ohio license on record',
     city ? `in ${city}` : null,
     county ? `(${county} County)` : null,
     '— verified research listing. Re-check license status on official ODI tools.',
@@ -198,20 +218,15 @@ export function evaluateOdiPromotionEligibility(
     .join(' ');
 
   const license_info: LicenseInfo = {
-    licenses: [
-      {
-        state: 'OH',
-        license_number: producer.license_number,
-        type: producer.license_types?.[0] || producer.qualifications?.[0] || 'Agency',
-        verification_url: OH_ODI_LOOKUP_URL,
-        source: OH_ODI_REGULATOR,
-        checkedAt,
-        method: 'automated',
-        notes: `Imported from ${OH_ODI_HOME_URL}; NPN ${producer.npn ?? 'n/a'}; identity match accepted for promotion.`,
-        status: 'verified',
-        identityMatchAccepted: true,
-      },
-    ],
+    licenses: sourceLicenseEntries({
+      state: 'OH',
+      licenseNumber: producer.license_number,
+      licenseTypes: producer.license_types ?? [],
+      verificationUrl: OH_ODI_LOOKUP_URL,
+      source: OH_ODI_REGULATOR,
+      checkedAt,
+      notes: `Imported from ${OH_ODI_HOME_URL}; NPN ${producer.npn ?? 'n/a'}; identity match accepted for promotion.`,
+    }),
     audit: [
       {
         at: checkedAt,

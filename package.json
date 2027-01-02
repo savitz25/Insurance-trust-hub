@@ -104,6 +104,8 @@
     "ms:promote": "tsx scripts/ms/promote-launch-markets.ts",
     "ms:status": "tsx scripts/ms/status.ts",
     "check:phase24-ms": "tsx scripts/check-phase24-ms.ts",
+    "check:ins-thunderstorm-001a": "tsx scripts/check-ins-thunderstorm-001a.ts",
+    "check:ins-001a-read-model": "tsx --conditions=react-server scripts/check-ins-001a-read-model.ts",
     "check:phase16-hardening": "tsx scripts/check-phase16-hardening.ts",
     "check:phase17-inventory": "tsx scripts/check-phase17-inventory.ts",
     "check:phase18-journey": "tsx scripts/check-phase18-journey.ts",

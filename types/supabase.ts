@@ -429,6 +429,17 @@ export type Database = {
         };
         Relationships: [];
       };
+      /** INS-THUNDERSTORM-001A. Read-only to the app; absent until its SQL is applied. */
+      provider_discovery_class: {
+        Row: {
+          provider_id: string;
+          class: string;
+          state: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       saved_providers: {
         Row: {
           id: string;
